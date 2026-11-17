@@ -1,3 +1,5 @@
+import { fetchResearchHistory } from "../src/providers/stockResearch.js";
+import { StockResearchService } from "../src/services/stockResearch.js";
 import { applyPortfolioAction, restoreWatchlistItem } from "../src/domain/portfolioActions.js";
 import { ThsIntegration } from "./ths.js";
 import { applyWatchlistAction, membershipGroupIds } from "../src/domain/watchlistGroups.js";
@@ -1452,6 +1454,22 @@ function pushSettings(): void {
 }
 
 function registerIpc(): void {
+  const stockResearch = new StockResearchService(
+    path.join(app.getPath("userData"), "stock-research.json"),
+    {
+      settings: () => settingsForRenderer(config),
+      ai: () => config.ai,
+      quotes: () => latestQuotes,
+      news: () => latestNews,
+      saveSettings: (next) => saveSettings(next),
+      market: () => latestMarket,
+      detail: (security) =>
+        fetchResearchHistory(
+          resolveMarketInstrument({ kind: "stock", code: security.code, market: security.market })
+        )
+    }
+  );
+  handleTrusted("stock:research", (_event, value: unknown) => stockResearch.handle(value));
   handleTrusted("ths:request", (_event, value: unknown) => thsIntegration.request(value));
   handleTrusted("app:online", () => refreshAfterConnectivityChange());
   handleTrusted("snapshot:get", () => snapshot());

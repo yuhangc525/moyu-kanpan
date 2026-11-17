@@ -10,6 +10,8 @@ import type { FloatingStockApi } from "../src/global.js";
 import type { ProfileImportMode, ProfilePreview } from "../src/settings/profile.js";
 
 const api: FloatingStockApi = {
+  stockResearch: (request) =>
+    ipcRenderer.invoke("stock:research", request) as ReturnType<FloatingStockApi["stockResearch"]>,
   thsRequest: (request) =>
     ipcRenderer.invoke("ths:request", request) as ReturnType<FloatingStockApi["thsRequest"]>,
   portfolioAction: (request) =>

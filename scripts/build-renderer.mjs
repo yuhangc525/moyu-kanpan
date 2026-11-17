@@ -9,6 +9,8 @@ const assets = path.join(dist, "assets");
 await mkdir(assets, { recursive: true });
 
 await compileTypeScript("src/renderer.ts", "main.js");
+await compileTypeScript("src/presentation/stockResearch.ts", "presentation/stockResearch.js");
+await compileTypeScript("src/domain/stockResearch.ts", "domain/stockResearch.js");
 await compileTypeScript("src/settingsRenderer.ts", "settings.js");
 await compileTypeScript("src/quickRenderer.ts", "quick.js");
 await compileTypeScript("src/excelRenderer.ts", "excel.js");

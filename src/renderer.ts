@@ -1,3 +1,4 @@
+import { StockResearchPanel } from "./presentation/stockResearch.js";
 import {
   createHoldingEditDraft,
   renderHoldingEditor,
@@ -190,6 +191,7 @@ function renderStockMenu(): void {
     <div class="stock-group-options">${snapshot.settings.watchlistGroups.map((group) => `<label><input type="checkbox" data-stock-group="${escapeAttr(group.id)}" ${menu.ids.includes(group.id) ? "checked" : ""} ${disabled}>${escapeHtml(group.name)}</label>`).join("")}</div>
     <div class="stock-menu-actions"><button data-action="save-stock-groups" ${disabled}>${menu.busy ? "保存中…" : "保存"}</button><button data-action="close-stock-menu" ${disabled}>取消</button></div>`
       : `
+    <button data-action="analyze-stock" data-code="${escapeAttr(menu.code)}">AI 分析</button>
     <button data-action="edit-stock-groups">调整分组</button>
     <button data-action="remove-stock-current" ${canRemoveCurrent ? "" : "disabled"} title="${canRemoveCurrent ? "只移除当前分组归属" : "请在普通分组中操作；持仓由持仓记录同步"}">从当前分组移除</button>
     <button data-action="remove-stock-all" ${item ? "" : "disabled"}>从全部自选删除</button>
@@ -596,8 +598,28 @@ let shapeProblem: string | null = null;
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root");
 const rootElement = root;
+const research = new StockResearchPanel({
+  api: () => window.floatingStock,
+  render: () => render(snapshot, true),
+  settings: () => snapshot.settings,
+  price: (code) => snapshot.quotes.find((q) => q.code === code)?.price ?? null,
+  apply: (settings) => {
+    snapshot = { ...snapshot, settings };
+  }
+});
 
-function render(next: AppSnapshot): void {
+function render(next: AppSnapshot, force = false): void {
+  if (!force && research.open && document.activeElement?.closest(".stock-research")) {
+    snapshot = next;
+    return;
+  }
+  const researchScroll = rootElement.querySelector(".research-body")?.scrollTop ?? 0;
+  const previousResearchId =
+    rootElement.querySelector<HTMLElement>(".stock-research")?.dataset.reportId;
+  const researchDetails = [
+    ...rootElement.querySelectorAll<HTMLDetailsElement>(".stock-research details")
+  ].map((d) => ({ id: d.id, open: d.open }));
+
   // Keep an active IME composition intact while quote snapshots arrive.
   if (
     holdingComposing ||
@@ -610,8 +632,11 @@ function render(next: AppSnapshot): void {
     return;
   }
   const focusedInput =
-    document.activeElement instanceof HTMLInputElement &&
-    (document.activeElement.id === "stock-query" || document.activeElement.dataset.holdingField)
+    (document.activeElement instanceof HTMLInputElement ||
+      document.activeElement instanceof HTMLTextAreaElement) &&
+    (document.activeElement.id === "stock-query" ||
+      document.activeElement.dataset.holdingField ||
+      document.activeElement.dataset.researchField)
       ? document.activeElement
       : null;
   const inputSelection = focusedInput
@@ -663,6 +688,16 @@ function render(next: AppSnapshot): void {
           ${renderPage(tab, next)}
         </div>
   `;
+  if (research.open) {
+    const scroll = rootElement.querySelector(".research-body");
+    if (scroll) scroll.scrollTop = researchScroll;
+    if (previousResearchId === research.selected)
+      for (const item of researchDetails) {
+        const d = document.getElementById(item.id);
+        if (d instanceof HTMLDetailsElement) d.open = item.open;
+      }
+    else if (scroll) scroll.scrollTop = 0;
+  }
   frame.footer.innerHTML = `
         ${renderFeedStatus("行情", snapshot.feeds.quotes)}
         ${renderFeedStatus("资讯", snapshot.feeds.news)}
@@ -677,7 +712,8 @@ function render(next: AppSnapshot): void {
   if (inputSelection) {
     const input = document.getElementById(inputSelection.id) as HTMLInputElement | null;
     input?.focus();
-    input?.setSelectionRange(inputSelection.start, inputSelection.end);
+    if (inputSelection.start !== null && inputSelection.end !== null)
+      input?.setSelectionRange(inputSelection.start, inputSelection.end);
   }
   renderStockMenu();
   restoreChartHover();
@@ -916,7 +952,7 @@ function renderHoldingRow(
   const dailyDirection = quoteDirection(quote);
 
   return `
-    <article data-sort-code="${holding.securityCode}" data-sort-kind="holdings" class="quote-row holding-row ${dailyDirection}" ${marketDetailAttributes("stock", security?.market ?? quote?.market, holding.securityCode)}>
+    <article data-stock-code="${holding.securityCode}" data-sort-code="${holding.securityCode}" data-sort-kind="holdings" class="quote-row holding-row ${dailyDirection}" ${marketDetailAttributes("stock", security?.market ?? quote?.market, holding.securityCode)}>
       <div class="quote-name">
         ${dragHandle("holdings", holding.securityCode)}<strong>${escapeHtml(security?.alias || security?.name || quote?.name || holding.securityCode)}</strong>
         <span>${security?.market ?? quote?.market ?? ""}.${holding.securityCode} · ${formatQuantity(holding.quantity)}股 @ ${formatNumber(holding.costPrice)}${renderQuoteQuality(quote)}${renderHoldingRiskHint(risk)}</span>
@@ -1052,6 +1088,7 @@ function renderMarketOverview(market: AppSnapshot["market"]): string {
 }
 
 function renderMarketDetail(): string {
+  if (research.open) return research.render();
   if (marketDetailLoading && !marketDetail) {
     return `<div class="empty-state"><strong>正在加载走势</strong><span>分时和日K独立请求，不影响实时行情。</span></div>`;
   }
@@ -1072,6 +1109,7 @@ function renderMarketDetail(): string {
       <div class="market-detail-toolbar">
         <button data-action="market-back">← 返回</button>
         <span>${marketDetail.instrument.market}.${marketDetail.instrument.code}</span>
+        ${marketDetail.instrument.kind === "stock" ? '<button data-action="research-open">AI 分析</button>' : ""}
         <em title="${escapeAttr(series.error ?? "")}">${sourceState}</em>
       </div>
       <div class="chart-tabs">
@@ -1455,6 +1493,7 @@ function scheduleMarketDetailRefresh(): void {
 }
 
 function closeMarketDetail(shouldRender = true): void {
+  research.reset();
   marketDetailRequestId += 1;
   marketDetailRequest = null;
   marketDetail = null;
@@ -1753,7 +1792,7 @@ function openStockMenu(row: HTMLElement, x: number, y: number): void {
   const item = snapshot.settings.watchlist.find((entry) => entry.securityCode === code);
   stockMenu = {
     code,
-    groupId: selectedWatchlistGroup,
+    groupId: row.matches(".holding-row") ? HOLDINGS_WATCHLIST_GROUP_ID : selectedWatchlistGroup,
     x,
     y,
     editing: false,
@@ -1766,7 +1805,7 @@ function openStockMenu(row: HTMLElement, x: number, y: number): void {
 }
 rootElement.addEventListener("contextmenu", (event) => {
   const row = (event.target as HTMLElement).closest<HTMLElement>(
-    ".watchlist-page [data-stock-code]"
+    ".watchlist-page [data-stock-code], .holding-row[data-stock-code]"
   );
   if (!row) return;
   event.preventDefault();
@@ -1785,6 +1824,7 @@ rootElement.addEventListener("change", (event) => {
 });
 rootElement.addEventListener("input", (event) => {
   const input = event.target as HTMLInputElement;
+  if (research.input(input)) return;
   if (input.id === "stock-query") {
     stockQuery = input.value;
     if (!searchComposing) queueStockSearch();
@@ -1861,7 +1901,7 @@ rootElement.addEventListener("keydown", (event) => {
   }
   if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
     const row = (event.target as HTMLElement).closest<HTMLElement>(
-      ".watchlist-page [data-stock-code]"
+      ".watchlist-page [data-stock-code], .holding-row[data-stock-code]"
     );
     if (row) {
       event.preventDefault();
@@ -1878,6 +1918,12 @@ rootElement.addEventListener("keydown", (event) => {
   }
 });
 rootElement.addEventListener("submit", (event) => {
+  if ((event.target as HTMLElement).matches(".research-form, .research-question-form")) {
+    event.preventDefault();
+    void research.submit((event.target as HTMLElement).matches(".research-question-form"));
+    return;
+  }
+
   if ((event.target as HTMLElement).matches(".holding-editor")) {
     event.preventDefault();
     void saveHoldingEdit();
@@ -1951,6 +1997,21 @@ rootElement.addEventListener("pointerleave", hideChartHover);
 async function handleRootClick(event: MouseEvent): Promise<void> {
   const control = (event.target as HTMLElement).closest<HTMLElement>("[data-action], [data-url]");
   if (!control || (control instanceof HTMLButtonElement && control.disabled)) return;
+  if (control.dataset.action === "analyze-stock") {
+    const security = snapshot.settings.securities.find((s) => s.code === control.dataset.code);
+    closeStockMenu();
+    if (security) {
+      const request: MarketInstrumentRequest = {
+        kind: "stock",
+        code: security.code,
+        market: security.market
+      };
+      await openMarketDetail(request);
+      await research.start(request);
+    }
+    return;
+  }
+  if (await research.click(control, marketDetailRequest)) return;
   if (control.dataset.action === "sort-handle") return;
   if (control.dataset.action === "undo-delete") {
     if (!undoToken || !window.floatingStock) return;
@@ -2119,6 +2180,11 @@ rootElement.addEventListener("change", (event) => {
 
 async function handleRootChange(event: Event): Promise<void> {
   const select = event.target as HTMLSelectElement;
+  if (select.dataset.researchField) {
+    research.input(select);
+    render(snapshot, true);
+    return;
+  }
   updateHoldingDraft(select);
   if (select.dataset.action === "tab-overflow" && select.value) {
     await activateTab(select.value);

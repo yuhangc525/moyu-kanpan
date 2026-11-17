@@ -1,3 +1,4 @@
+import type { ResearchRequest, ResearchReport } from "./domain/stockResearch.js";
 import type { PortfolioAction, PortfolioResult } from "./domain/portfolioActions.js";
 import type { WatchlistAction } from "./domain/watchlistGroups.js";
 import type { ThsRequest, ThsStatus, ThsPreview } from "./services/ths/ledger.js";
@@ -18,6 +19,9 @@ export interface ProfileApplyResult {
 }
 
 export interface FloatingStockApi {
+  stockResearch: (
+    request: ResearchRequest
+  ) => Promise<ResearchReport | ResearchReport[] | UserSettings>;
   thsRequest: (request: ThsRequest) => Promise<ThsStatus | ThsPreview | UserSettings>;
   portfolioAction: (request: PortfolioAction) => Promise<PortfolioResult>;
   removeWatchStock: (request: WatchlistAction) => Promise<PortfolioResult>;

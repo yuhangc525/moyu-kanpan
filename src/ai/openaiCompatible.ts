@@ -127,7 +127,7 @@ class AiHttpError extends Error {
   }
 }
 
-async function requestJson(
+export async function requestJson(
   ai: AppConfig["ai"],
   messages: Array<{ role: "system" | "user"; content: string }>,
   maxTokens: number,
