@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AppConfig } from "../../config";
 import type { NewsItem } from "../../domain/types";
-import { analyzeNewsBatch, safeAiError, testAiConnection } from "../openaiCompatible";
+import { analyzeNewsBatch, safeAiError, testAiConnection, requestJson } from "../openaiCompatible";
 
 const ai: AppConfig["ai"] = {
   enabled: true,
@@ -60,6 +60,58 @@ function structured(direction = "positive") {
     ]
   };
 }
+
+it("lets a report finish after the news deadline and still aborts a stalled response body", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal: AbortSignal | null | undefined;
+  const fetcher: typeof fetch = (_url, init) => {
+    signal = init?.signal;
+    return new Promise((resolve, reject) => {
+      init?.signal?.addEventListener(
+        "abort",
+        () => reject(new DOMException("timeout", "AbortError")),
+        { once: true }
+      );
+      setTimeout(() => resolve(completion({ ok: true })), 30000);
+    });
+  };
+  const result = requestJson(
+    { ...ai, timeoutSeconds: 20 },
+    [{ role: "user", content: "report" }],
+    3500,
+    fetcher,
+    { maxAttempts: 1, timeoutSeconds: 180 }
+  );
+  t.mock.timers.tick(21000);
+  assert.equal(signal?.aborted, false);
+  t.mock.timers.tick(9000);
+  assert.deepEqual(await result, { ok: true });
+  let bodySignal: AbortSignal | null | undefined;
+  const stalled: typeof fetch = (_url, init) => {
+    bodySignal = init?.signal;
+    return Promise.resolve({
+      ok: true,
+      json: () =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("timeout", "AbortError")),
+            { once: true }
+          );
+        })
+    } as Response);
+  };
+  const stalledResult = requestJson(ai, [{ role: "user", content: "report" }], 3500, stalled, {
+    maxAttempts: 1,
+    timeoutSeconds: 180
+  });
+  const rejected = assert.rejects(stalledResult, { name: "AbortError" });
+  await Promise.resolve();
+  t.mock.timers.tick(179000);
+  assert.equal(bodySignal?.aborted, false);
+  t.mock.timers.tick(1000);
+  await rejected;
+});
 
 describe("OpenAI-compatible structured analysis", () => {
   it("uses DeepSeek non-thinking JSON mode and returns validated analysis", async () => {

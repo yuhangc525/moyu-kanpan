@@ -14,10 +14,12 @@ export function parseSecuritySearch(value: unknown): Security[] {
       const name = typeof row.Name === "string" ? row.Name : "";
       const quoteId = typeof row.QuoteID === "string" ? row.QuoteID : "";
       if (!/^\d{6}$/.test(code) || !name || seen.has(code)) return [];
+      const isExchangeFund = row.Classify === "Fund" && String(row.SecurityType) === "8";
       const market =
-        quoteId === `1.${code}` && /^(60|68)/.test(code)
+        quoteId === `1.${code}` && (/^(60|68)/.test(code) || (isExchangeFund && /^5/.test(code)))
           ? "SH"
-          : quoteId === `0.${code}` && /^(00|30)/.test(code)
+          : quoteId === `0.${code}` &&
+              (/^(00|30)/.test(code) || (isExchangeFund && /^(15|16)/.test(code)))
             ? "SZ"
             : /^(0|2)\./.test(quoteId) && /^(43|83|87|88|92)/.test(code)
               ? "BJ"

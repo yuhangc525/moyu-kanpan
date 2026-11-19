@@ -43,6 +43,8 @@ interface StructuredItem {
 export interface AiRequestOptions {
   maxAttempts?: number;
   retryDelayMs?: number;
+  /** Override the deadline for a single request without changing saved AI settings. */
+  timeoutSeconds?: number;
 }
 
 const EVENT_TYPES = new Set<NewsEventType>([
@@ -138,6 +140,10 @@ export async function requestJson(
   if (!isAiApiBaseUrlAllowed(ai.baseUrl, allowInsecureHttp)) {
     throw new Error("AI API 地址必须使用 HTTPS；远程 HTTP 需在自定义服务中明确允许");
   }
+  const requestedTimeout = options.timeoutSeconds ?? ai.timeoutSeconds;
+  const timeoutSeconds = Number.isFinite(requestedTimeout)
+    ? Math.max(5, Math.min(300, requestedTimeout))
+    : ai.timeoutSeconds;
   const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts ?? 2));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 250);
   let lastError: unknown = new Error("AI 请求失败");
@@ -145,7 +151,7 @@ export async function requestJson(
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), ai.timeoutSeconds * 1_000);
+      const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1_000);
       try {
         const body: Record<string, unknown> = {
           model: ai.model,

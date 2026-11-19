@@ -365,3 +365,57 @@ it("drops unrecognized option fields and does not turn a zero volume baseline in
   const rows = candles().map((r, i) => ({ ...r, volume: i >= 60 ? 100 : 0 }));
   assert.equal(trendMetrics(rows).volumeRatio, null);
 });
+
+it("gives research its own deadline and shorter follow-ups without modifying saved AI settings", async () =>
+  fixture(async (service, ports) => {
+    const calls: Array<{
+      timeout: number | undefined;
+      attempts: number | undefined;
+      tokens: number;
+    }> = [];
+    const original = ports.request!;
+    const before = ports.ai().timeoutSeconds;
+    ports.request = (...args) => {
+      calls.push({
+        timeout: args[4].timeoutSeconds,
+        attempts: args[4].maxAttempts,
+        tokens: args[2]
+      });
+      return original(...args);
+    };
+    const report = (await service.handle({
+      action: "analyze",
+      code: "000001",
+      options
+    })) as ResearchReport;
+    await service.handle({
+      action: "question",
+      id: report.id,
+      question: "哪些变化需要复查",
+      allowHolding: false
+    });
+    assert.deepEqual(calls, [
+      { timeout: 180, attempts: 1, tokens: 3500 },
+      { timeout: 90, attempts: 1, tokens: 1600 }
+    ]);
+    assert.equal(ports.ai().timeoutSeconds, before);
+  }));
+
+it("reports research timeouts clearly and preserves earlier reports without silently retrying", async () =>
+  fixture(async (service, ports) => {
+    await service.handle({ action: "analyze", code: "000001", options });
+    let calls = 0;
+    ports.request = () => {
+      calls++;
+      return Promise.reject(new DOMException("aborted", "AbortError"));
+    };
+    await assert.rejects(
+      service.handle({ action: "analyze", code: "000001", options }),
+      /超过 180 秒.*未保存/
+    );
+    assert.equal(calls, 1);
+    assert.equal(
+      ((await service.handle({ action: "history", code: "000001" })) as ResearchReport[]).length,
+      1
+    );
+  }));

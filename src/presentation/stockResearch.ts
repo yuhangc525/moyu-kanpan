@@ -28,6 +28,7 @@ export class StockResearchPanel {
   reminderPrice = "";
   reminderDirection: "above" | "below" = "above";
   private version = 0;
+  private questionFeedback = false;
   constructor(
     private readonly ports: {
       api: () => FloatingStockApi | undefined;
@@ -56,6 +57,7 @@ export class StockResearchPanel {
     this.reminderPrice = "";
     this.reminderDirection = "above";
     this.message = "";
+    this.questionFeedback = false;
   }
   private report(): ResearchReport | undefined {
     return this.reports.find((r) => r.id === this.selected);
@@ -127,7 +129,7 @@ export class StockResearchPanel {
         <details id="research-missing"><summary>缺失信息与数据来源</summary>${report.analysis.missing.map((s) => `<p>${e(s)}</p>`).join("")}<p>前复权技术价不能直接当作交易价格；引用代表输入依据，模型推断仍需核验。</p>${report.packet.sources.map((s) => `<div id="research-source-${escapeAttr(s.id)}"><button data-url="${escapeAttr(s.url)}">[${e(s.id)}] ${e(s.title)}</button><small>披露/数据日期 ${e(s.publishedAt)}；获取 ${e(s.fetchedAt)}</small><p>${e(s.material)}</p></div>`).join("")}</details>
         ${holding ? `<details id="research-reminder"><summary>确认添加价格提醒</summary><p>使用你确认的价格，不自动采用模型推测价格。跳空或成交不足可能导致实际成交偏离提醒价。已有正式提醒模式保持不变。</p><label>方向<select id="research-reminder-direction" data-research-field="direction" ${disabled}><option value="above" ${this.reminderDirection === "above" ? "selected" : ""}>向上突破</option><option value="below" ${this.reminderDirection === "below" ? "selected" : ""}>向下跌破</option></select></label><label>价格（元）<input id="research-reminder-price" type="number" min="0.0001" max="10000000" step="any" data-research-field="reminder" value="${escapeAttr(this.reminderPrice)}" ${disabled}></label><button data-action="research-reminder" ${disabled}>确认保存提醒</button></details>` : ""}
         <div class="research-questions">${report.questions.map((q) => `<strong>${e(q.question)}</strong><p>${e(q.answer)}</p>${this.references(q.evidenceIds, report)}`).join("")}</div>
-        <form class="research-question-form"><label>追问（沿用本报告快照）<textarea id="research-question" data-research-field="question" maxlength="500" ${disabled}>${e(this.question)}</textarea></label><button type="submit" ${disabled}>发送追问</button></form>
+        <form class="research-question-form" aria-busy="${this.busy && this.questionFeedback}"><label>追问（沿用本报告快照）<textarea id="research-question" data-research-field="question" maxlength="500" ${disabled}>${e(this.question)}</textarea></label><button type="submit" ${disabled}>${this.busy && this.questionFeedback ? "正在等待回复…" : "发送追问"}</button><div role="status" class="research-message research-question-status">${this.questionFeedback ? e(this.message) : ""}</div></form>
         <button data-action="research-delete" ${disabled}>删除这份本地报告</button>
       </article>`
           : "<p>选择周期后生成分析。模型不可用时会显示错误，不用本地规则冒充 AI 报告。</p>"
@@ -149,6 +151,8 @@ export class StockResearchPanel {
     if (field === "direction") this.reminderDirection = element.value as "above" | "below";
     if (field === "history") {
       this.selected = element.value;
+      this.questionFeedback = false;
+      this.message = "";
       this.options.includeHolding = false;
       this.question = "";
       this.sellQuantity = 0;
@@ -182,7 +186,16 @@ export class StockResearchPanel {
   }
   async submit(question = false): Promise<void> {
     if (this.busy || !this.ports.api()) return;
+    this.questionFeedback = question;
+    if (question && !this.question.trim()) {
+      this.message = "请先输入追问内容";
+      this.ports.render();
+      return;
+    }
     const version = this.version;
+    const waitMessage = question
+      ? `正在提交追问并等待 AI 回复，最长等待${Math.max(90, this.ports.settings().ai.timeoutSeconds)}秒，请勿重复提交。`
+      : "正在获取资料并生成报告，模型最长等待180秒，请勿重复提交。";
     await this.run(async () => {
       const report = this.report();
       const result = (await this.ports.api()!.stockResearch(
@@ -207,8 +220,8 @@ export class StockResearchPanel {
       this.reports = [result, ...this.reports.filter((r) => r.id !== result.id)].slice(0, 30);
       this.selected = result.id;
       this.question = "";
-      this.message = "分析已保存在本机";
-    });
+      this.message = question ? "追问成功，AI 回复已收到并保存在本机" : "分析已保存在本机";
+    }, waitMessage);
   }
   async click(element: HTMLElement, instrument: MarketInstrumentRequest | null): Promise<boolean> {
     const action = element.dataset.action;
@@ -265,19 +278,23 @@ export class StockResearchPanel {
     }
     return true;
   }
-  private async run(task: () => Promise<void>): Promise<void> {
+  private async run(task: () => Promise<void>, waitMessage = "正在处理…"): Promise<void> {
     const version = this.version;
     this.busy = true;
-    this.message = "";
+    this.message = waitMessage;
     this.ports.render();
     try {
       await task();
     } catch (error) {
       if (version === this.version)
-        this.message = error instanceof Error ? error.message : "操作失败，请重试";
+        this.message =
+          error instanceof Error
+            ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
+            : "操作失败，请重试";
     } finally {
       if (version === this.version) {
         this.busy = false;
+        if (this.message === waitMessage) this.message = "";
         this.ports.render();
       }
     }
