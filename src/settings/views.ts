@@ -237,8 +237,8 @@ export function renderHoldingSetting(
     <div class="holding-setting-block" data-holding-index="${index}">
       <div class="holding-setting-row">
         <span class="security-label"><strong>${escapeHtml(displayNameForCode(settings.securities, holding.securityCode))}</strong><small>${escapeHtml(holding.securityCode)}</small></span>
-        <label><span>数量</span><input data-setting="holding-quantity" type="number" min="1" step="1" value="${holding.quantity}" /></label>
-        <label><span>成本</span><input data-setting="holding-cost" type="number" min="0.0001" step="0.001" value="${holding.costPrice}" /></label>
+        <label><span>数量</span><input ${holding.localLedger ? 'readonly title="请在持仓页校准"' : ""} data-setting="holding-quantity" type="number" min="1" step="1" value="${holding.quantity}" /></label>
+        <label><span>成本</span><input ${holding.localLedger ? 'readonly title="请在持仓页校准"' : ""} data-setting="holding-cost" type="number" min="0.0001" step="0.001" value="${holding.costPrice}" /></label>
         <label><span>风险组</span><select data-setting="holding-group"><option value="all">未分组</option>${settings.risk.groups.map((group) => option(group.id, group.name, holding.groupId)).join("")}</select></label>
         <button data-action="delete-holding" class="danger compact-button" title="移出持仓">×</button>
       </div>

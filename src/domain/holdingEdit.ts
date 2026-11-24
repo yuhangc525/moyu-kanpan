@@ -13,6 +13,11 @@ export function applyHoldingEdit(settings: UserSettings, value: unknown): UserSe
   const request = value as Record<string, unknown>;
   const holding = settings.holdings.find((item) => item.securityCode === request.securityCode);
   if (!holding) throw new Error("该持仓已不存在，请取消编辑后重试");
+  if (
+    holding.localLedger &&
+    (request.quantity !== holding.quantity || request.costPrice !== holding.costPrice)
+  )
+    throw new Error("该持仓使用本地账本，请通过持仓页的校准入口修改数量和成本");
   const expected = request.expected;
   if (!expected || typeof expected !== "object") throw new Error("缺少原始持仓信息，请重新编辑");
   const base = expected as Record<string, unknown>;
@@ -23,7 +28,7 @@ export function applyHoldingEdit(settings: UserSettings, value: unknown): UserSe
   if (
     typeof quantity !== "number" ||
     !Number.isInteger(quantity) ||
-    quantity < 1 ||
+    quantity < (holding.localLedger ? 0 : 1) ||
     quantity > MAX_HOLDING_QUANTITY
   )
     throw new Error(`持仓数量须为 1–${MAX_HOLDING_QUANTITY} 的整数`);

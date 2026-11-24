@@ -1,3 +1,4 @@
+import { normalizeLocalLedger, type LocalLedger } from "./domain/localLedger.js";
 import {
   normalizeWatchlistGroups,
   membershipGroupIds,
@@ -128,6 +129,7 @@ export interface RiskSettings {
   groups: RiskGroupSettings[];
 }
 export interface Holding {
+  localLedger?: LocalLedger;
   securityCode: string;
   quantity: number;
   costPrice: number;
@@ -448,7 +450,11 @@ export function toUserSettings(config: AppConfig): UserSettings {
     schemaVersion: config.schemaVersion,
     personalSeedVersion: config.personalSeedVersion,
     securities: config.securities.map((item) => ({ ...item })),
-    holdings: config.holdings.map((item) => ({ ...item, alertRules: { ...item.alertRules } })),
+    holdings: config.holdings.map((item) => ({
+      ...item,
+      ...(item.localLedger ? { localLedger: structuredClone(item.localLedger) } : {}),
+      alertRules: { ...item.alertRules }
+    })),
     watchlist: config.watchlist.map((item) => ({
       ...item,
       groupIds: [...membershipGroupIds(item)]
@@ -685,9 +691,11 @@ export function assertSavableSettings(value: unknown): void {
     const costPrice = asStrictNumber(item.costPrice);
     if (!code || !securityCodes.has(code)) throw new Error("持仓代码无效：" + (code || "空值"));
     if (holdingCodes.has(code)) throw new Error("持仓代码重复：" + code);
+    if (item.localLedger !== undefined) normalizeLocalLedger(item.localLedger);
     if (
       quantity == null ||
-      quantity <= 0 ||
+      quantity < 0 ||
+      (quantity === 0 && !item.localLedger) ||
       !Number.isInteger(quantity) ||
       quantity > MAX_HOLDING_QUANTITY
     ) {
@@ -830,7 +838,8 @@ function normalizeHoldings(
       !knownCodes.has(securityCode) ||
       seen.has(securityCode) ||
       quantity == null ||
-      quantity <= 0 ||
+      quantity < 0 ||
+      (quantity === 0 && !item.localLedger) ||
       costPrice == null ||
       costPrice <= 0
     ) {
@@ -839,7 +848,8 @@ function normalizeHoldings(
     seen.add(securityCode);
     result.push({
       securityCode,
-      quantity: clampInteger(quantity, 1, MAX_HOLDING_QUANTITY),
+      ...(item.localLedger ? { localLedger: normalizeLocalLedger(item.localLedger) } : {}),
+      quantity: clampInteger(quantity, item.localLedger ? 0 : 1, MAX_HOLDING_QUANTITY),
       costPrice: round(clamp(costPrice, MIN_HOLDING_COST_PRICE, MAX_HOLDING_COST_PRICE), 4),
       groupId: riskGroupIds.has(asIdentifier(item.groupId, "all"))
         ? asIdentifier(item.groupId, "all")

@@ -1561,6 +1561,7 @@ function registerIpc(): void {
     return { settings, undoToken: token };
   });
   handleTrusted("portfolio:action", async (_event, value: unknown) => {
+    if (settingsSaveInProgress) throw new Error("设置正在保存，请稍后重试");
     const request = value as { action?: string; token?: string } | null;
     if (request?.action === "undo") {
       const entry = removals.get(request.token ?? "");
@@ -1585,6 +1586,20 @@ function registerIpc(): void {
     return saveSettings(applyHoldingEdit(settingsForRenderer(config), value));
   });
   handleTrusted("settings:save", async (_event, value: unknown) => {
+    if (settingsSaveInProgress) throw new Error("设置正在保存，请稍后重试");
+    const incoming = value as UserSettings | null;
+    for (const holding of config.holdings.filter((h) => h.localLedger)) {
+      const candidate = incoming?.holdings?.find((h) => h.securityCode === holding.securityCode);
+      if (
+        candidate &&
+        (JSON.stringify(candidate.localLedger) !== JSON.stringify(holding.localLedger) ||
+          candidate.quantity !== holding.quantity ||
+          candidate.costPrice !== holding.costPrice)
+      )
+        throw new Error(
+          "本地账本已变化，或数量成本被修改；请重新打开设置，数量和成本请在持仓页校准"
+        );
+    }
     // 渲染器已被 sender 校验过，但载荷体积仍要有上限（配置导入包有 2 MB 上限）。
     if (isOversizedSettingsPayload(value)) throw new Error("设置数据过大，已拒绝保存");
     return saveSettings(value);

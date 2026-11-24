@@ -1,3 +1,4 @@
+import { normalizeLocalLedger, type LocalLedger } from "../domain/localLedger.js";
 import { membershipGroupIds, setMembershipGroups } from "../domain/watchlistGroups.js";
 import type {
   Holding,
@@ -460,7 +461,16 @@ function validateHoldings(
     if (!isRecord(entry)) return issues.push(error(path, "必须是对象"));
     rejectUnknown(
       entry,
-      new Set(["code", "securityCode", "quantity", "costPrice", "groupId", "note", "alertRules"]),
+      new Set([
+        "code",
+        "securityCode",
+        "quantity",
+        "costPrice",
+        "groupId",
+        "note",
+        "alertRules",
+        "localLedger"
+      ]),
       path,
       issues
     );
@@ -470,12 +480,21 @@ function validateHoldings(
       return issues.push(error(`${path}.securityCode`, "必须先在 securities 中定义"));
     if (seen.has(code)) return issues.push(error(`${path}.securityCode`, "持仓代码重复"));
     seen.add(code);
+    let localLedger: LocalLedger | undefined;
+    if (entry.localLedger !== undefined) {
+      try {
+        localLedger = normalizeLocalLedger(entry.localLedger);
+      } catch {
+        issues.push(error(`${path}.localLedger`, "本地账本无效"));
+        return;
+      }
+    }
     const quantity = positiveNumber(
       entry.quantity,
       `${path}.quantity`,
       issues,
       true,
-      1,
+      localLedger ? 0 : 1,
       MAX_HOLDING_QUANTITY
     );
     const costPrice = positiveNumber(
@@ -497,6 +516,7 @@ function validateHoldings(
     if (quantity == null || costPrice == null) return;
     items.push({
       securityCode: code,
+      ...(localLedger ? { localLedger } : {}),
       quantity,
       costPrice,
       groupId: groupIds.has(groupId) ? groupId : "all",
@@ -875,7 +895,8 @@ function positiveNumber(
   if (
     typeof value !== "number" ||
     !Number.isFinite(value) ||
-    value <= 0 ||
+    value < 0 ||
+    (value === 0 && minimum > 0) ||
     (integer && !Number.isInteger(value))
   ) {
     issues.push(error(path, integer ? "必须是正整数" : "必须是正数"));

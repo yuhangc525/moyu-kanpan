@@ -1,8 +1,10 @@
 import type { Security, UserSettings, WatchlistMembership } from "../config.js";
 import { applyHoldingEdit } from "./holdingEdit.js";
+import { applyLedgerOperation, ledgerFingerprint, type LedgerOperation } from "./localLedger.js";
 import { membershipGroupIds, setMembershipGroups } from "./watchlistGroups.js";
 
 export type PortfolioAction =
+  | { action: "ledger"; code: string; expected: string; operation: LedgerOperation }
   | { action: "add"; security: Security; quantity: number; costPrice: number }
   | { action: "reorder"; kind: "holdings" | "watchlist"; code: string; targetCode: string }
   | { action: "undo"; token: string };
@@ -16,6 +18,15 @@ export function applyPortfolioAction(settings: UserSettings, value: unknown): Us
   if (!value || typeof value !== "object") throw new Error("操作无效");
   const request = value as Record<string, unknown>;
   const next = structuredClone(settings);
+  if (request.action === "ledger") {
+    const index = next.holdings.findIndex((item) => item.securityCode === request.code);
+    const holding = next.holdings[index];
+    if (!holding) throw new Error("该持仓已不存在");
+    if (request.expected !== ledgerFingerprint(holding))
+      throw new Error("持仓已变化，请关闭后重新打开账本");
+    next.holdings[index] = applyLedgerOperation(holding, request.operation as LedgerOperation);
+    return next;
+  }
   if (request.action === "add") {
     const security = request.security as Security | undefined;
     if (

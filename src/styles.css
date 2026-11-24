@@ -1321,3 +1321,13 @@ h1 {
 .research-form > p, .research-report > p { opacity: .7; font-size: 11px; }
 .research-warning, .research-message { color: #ffd166; }
 .research-source-link { font-size: 10px !important; padding: 2px 5px !important; }
+
+/* Local holdings ledger shares the existing compact editor. */
+.ledger-summary { white-space: normal !important; line-height: 1.6; overflow-wrap: anywhere; }
+.ledger-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.ledger-actions button, .ledger-history button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; padding: 3px 6px; cursor: pointer; font: inherit; }
+.ledger-actions button:disabled { opacity: .45; cursor: default; }
+.ledger-editor p { font-size: 11px; line-height: 1.6; opacity: .8; }
+.ledger-editor details { margin-top: 10px; font-size: 11px; }
+.ledger-history { padding-left: 16px; max-height: 220px; overflow: auto; }
+.ledger-history li { margin: 8px 0; overflow-wrap: anywhere; line-height: 1.6; }

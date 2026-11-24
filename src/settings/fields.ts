@@ -98,9 +98,11 @@ export const WATCH_ROW_FIELDS: Record<string, RowUpdater> = {
 /** 持仓行的字段。 */
 export const HOLDING_ROW_FIELDS: Record<string, RowUpdater> = {
   "holding-quantity": (settings, index, element) => {
+    if (settings.holdings[index]!.localLedger) return;
     settings.holdings[index]!.quantity = Math.max(1, Math.round(Number(element.value) || 1));
   },
   "holding-cost": (settings, index, element) => {
+    if (settings.holdings[index]!.localLedger) return;
     settings.holdings[index]!.costPrice = Math.max(0.0001, Number(element.value) || 0.0001);
   },
   "holding-group": (settings, index, element) => {
