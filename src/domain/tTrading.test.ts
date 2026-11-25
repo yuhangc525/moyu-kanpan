@@ -1,7 +1,8 @@
+import { neutralContext } from "./tContext.testFixtures.js";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
-  TTradingEngine,
+  TTradingEngine as BaseTTradingEngine,
   DEFAULT_T_SETTINGS,
   normalizeTSettings,
   tActualRounds,
@@ -12,6 +13,16 @@ import { loadAppConfigFromObject, toUserSettings, assertSavableSettings } from "
 import { applyPortfolioAction } from "./portfolioActions.js";
 import type { Quote } from "./types.js";
 import { exportProfile, previewProfileImport } from "../settings/profile.js";
+class TTradingEngine extends BaseTTradingEngine {
+  override evaluate(
+    h: Parameters<BaseTTradingEngine["evaluate"]>[0],
+    q: Quote | undefined,
+    now: Date,
+    safe: boolean
+  ) {
+    return super.evaluate(h, q, now, safe, neutralContext(now));
+  }
+}
 const start = new Date("2026-11-25T10:00:00+08:00");
 function holding(mode: TSettings["mode"] = "shadow") {
   const s = toUserSettings(

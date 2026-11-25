@@ -1369,3 +1369,28 @@ h1 {
 .t-settings { font-size:11px; }
 .t-settings p { font-size:10px; line-height:1.6; margin:3px 0; }
 .t-settings details { margin:4px 0; }
+
+/* Local actions use one native modal; list rows retain their compact layout. */
+.holding-modal { --widget-opacity:1; width:min(440px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:calc(100dvh - 32px); padding:0; margin:auto; border:1px solid rgb(255 255 255 / 0.12); border-radius:10px; background:rgb(8 13 16 / var(--widget-opacity)); color:#edf2f4; box-shadow:0 14px 42px rgb(0 0 0 / 0.28); font-family:inherit; }
+.holding-modal[open] { display:flex; flex-direction:column; }
+.holding-modal::backdrop { background:rgb(0 0 0 / 0.28); backdrop-filter:blur(3px); }
+.holding-modal-header { display:flex; flex-shrink:0; align-items:center; justify-content:space-between; gap:12px; padding:16px 18px 12px; border-bottom:1px solid rgb(255 255 255 / 0.08); }
+.holding-modal-header small { font-size:10px; color:rgb(237 242 244 / 0.52); }
+.holding-modal-header h2 { margin:4px 0 0; font-size:16px; line-height:1.4; font-weight:600; }
+.holding-modal-header button { width:28px; height:28px; padding:0; flex-shrink:0; border:0; border-radius:5px; background:transparent; color:rgb(237 242 244 / 0.62); font:inherit; font-size:22px; line-height:1; cursor:pointer; }
+.holding-modal-header button:hover:not(:disabled) { background:rgb(255 255 255 / 0.08); color:#edf2f4; }
+.holding-modal button:focus-visible, .holding-modal summary:focus-visible { outline:1px solid rgb(237 242 244 / 0.66); outline-offset:2px; }
+.holding-modal-header button:disabled { opacity:.3; cursor:default; }
+.holding-modal-body { padding:16px 18px; overflow-y:auto; min-height:0; overscroll-behavior:contain; scrollbar-width:thin; }
+.holding-modal .holding-editor { padding:0; border:0; border-radius:0; gap:12px; }
+.holding-modal .holding-edit-fields { gap:12px; }
+.holding-modal .holding-edit-fields label { font-size:11px; gap:5px; }
+.holding-modal .holding-edit-fields input, .holding-modal .holding-edit-fields select { font-size:12px; padding:8px; border-radius:5px; }
+.holding-modal .holding-edit-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
+.holding-modal .holding-edit-actions button { font-family:inherit; font-size:11px; padding:7px 12px; }
+.holding-modal .holding-edit-actions button[type="submit"] { background:rgb(255 255 255 / 0.12); }
+.holding-modal [role="status"] { color: #ffd166; }
+.holding-modal .t-settings p, .holding-modal .ledger-editor p { margin:0; font-size:10px; line-height:1.65; color:rgb(237 242 244 / 0.55); }
+.holding-modal .ledger-detail-metrics { gap:14px; padding:8px 0; }
+.holding-modal .ledger-detail-metrics b { font-size:16px; font-weight:550; }
+.holding-modal .ledger-history { max-height:none; margin:8px 0; }

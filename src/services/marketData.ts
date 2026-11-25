@@ -256,6 +256,17 @@ export class MarketDataCoordinator {
     return result;
   }
 
+  async fetchIntradayOnly(
+    instrument: MarketInstrument,
+    preferred: LiveQuoteSource,
+    context: MarketFetchContext
+  ): Promise<MarketSeries<IntradayPoint>> {
+    return this.singleFlight(`intraday:${instrument.key}:${preferred}`, async () => {
+      const result = await this.loadIntraday(instrument, preferred, context, true);
+      await this.persistCache();
+      return result.series;
+    });
+  }
   async fetchDetail(
     instrument: MarketInstrument,
     preferred: LiveQuoteSource,
@@ -334,7 +345,17 @@ export class MarketDataCoordinator {
     };
   }
 
-  private async loadIntraday(
+  private loadIntraday(
+    instrument: MarketInstrument,
+    preferred: LiveQuoteSource,
+    context: MarketFetchContext,
+    allowFreshCache: boolean
+  ): Promise<{ name: string; previousClose: number | null; series: MarketSeries<IntradayPoint> }> {
+    return this.singleFlight(`intraday-series:${instrument.key}:${preferred}`, () =>
+      this.loadIntradayUncached(instrument, preferred, context, allowFreshCache)
+    );
+  }
+  private async loadIntradayUncached(
     instrument: MarketInstrument,
     preferred: LiveQuoteSource,
     context: MarketFetchContext,

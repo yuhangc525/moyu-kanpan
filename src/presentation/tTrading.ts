@@ -11,7 +11,7 @@ export function renderTSettings(
   const select = (key: string, label: string, options: string[][]) =>
     `<label>${label}<select data-t-field="${key}">${options.map(([v, t]) => `<option value="${v}" ${String(s[key as keyof TSettings]) === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
   const input = (key: keyof TSettings, label: string) =>
-    `<label>${label}<input data-t-field="${key}" inputmode="decimal" value="${escapeAttr(String(s[key]))}"></label>`;
+    `<label>${label}<input data-t-field="${key}" ${key === "industryCode" ? 'inputmode="text"' : 'inputmode="decimal"'} value="${escapeAttr(String(s[key]))}"></label>`;
   const pending = state?.pending;
   return `<form class="holding-editor t-settings" data-code="${h.securityCode}" aria-label="做 T 提醒设置"><strong>${h.securityCode} · 做 T 提醒</strong><p>默认关闭。先用模拟观察验证；软件运行且行情新鲜时才计算。模拟记录不改变真实持仓。</p><div class="holding-edit-fields">
  ${select("mode", "启用状态", [
@@ -24,8 +24,9 @@ export function renderTSettings(
    ["sell", "先卖后买"]
  ])}
  ${input("quantity", "单次数量（100股倍数）")}${input("maxQuantity", "做 T 数量上限（股）")}${input("maxCash", "临时加仓资金上限（元）")}${input("minNetPercent", "最小扣费净价差 %")}${input("maxLoss", "单日 / 单轮亏损上限（元）")}${input("maxRounds", "单日完成轮次上限")}${input("cooldownMinutes", "新一轮提醒间隔（分钟）")}
- </div><details><summary>触发条件与费用假设</summary><p>均价是近5分钟本地采样均价，不是成交量加权均价。至少采样2分钟；14:30后不新开，14:45后提示处理未完成仓位。费用为示例，须按账户调整。</p><div class="holding-edit-fields">${input("deviationPercent", "偏离采样均价 %")}${input("reversalPercent", "回稳 / 回落幅度 %")}${input("commissionRate", "佣金比例（0.0003=万三）")}${input("minimumFee", "最低佣金（元）")}${input("sellTaxRate", "卖出税费比例")}${input("transferRate", "双向附加费比例")}</div></details>
+ </div><details><summary>触发条件与费用假设</summary><p>先检查全天个股、大盘与所属行业走势；全天成交量额有效时计算 VWAP，否则标记分时均价。近5分钟只用于最后的偏离和回稳触发。至少采样2分钟；14:30后不新开，14:45后提示处理未完成仓位。费用为示例，须按账户调整。</p><div class="holding-edit-fields">${input("industryCode", "行业板块代码（可留空自动识别，例如 BKxxxx）")}${input("deviationPercent", "偏离采样均价 %")}${input("reversalPercent", "回稳 / 回落幅度 %")}${input("commissionRate", "佣金比例（0.0003=万三）")}${input("minimumFee", "最低佣金（元）")}${input("sellTaxRate", "卖出税费比例")}${input("transferRate", "双向附加费比例")}</div></details>
  <label><input type="checkbox" data-t-field="desktop" ${s.desktop ? "checked" : ""}>桌面通知（正式模式）</label><label><input type="checkbox" data-t-field="sound" ${s.sound ? "checked" : ""}>通知声音（系统可能静音）</label>
+ ${state?.contextSummary ? `<p>背景分析：${escapeHtml(state.contextSummary)}</p>` : ""}
  <p>状态：${escapeHtml(state?.status ?? "未启用")}。数量上限在本页设置，还受可卖底仓限制；旧校准页的预留上限不再用于新策略。</p>
  ${state ? `<p>今日模拟完成 ${state.simulatedRounds} 轮 · 扣费收益 ${state.simulatedPnl.toFixed(2)} 元${state.simulation ? " · 有未完成模拟仓位（切换模式不清除）" : ""}</p>` : ""}
  ${pending ? `<p>当前${pending.mode === "shadow" ? "模拟" : "正式"}信号：${pending.side === "buy" ? "买" : "卖"} ${pending.quantity} 股，参考 ${pending.price}，${pending.side === "buy" ? "最高买价" : "最低卖价"} ${pending.limit}；有效至 ${new Date(pending.expiresAt).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai" })}。${escapeHtml(pending.reason)}</p>` : ""}

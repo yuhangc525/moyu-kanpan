@@ -203,7 +203,7 @@ function updateHoldingDraft(input: HTMLInputElement | HTMLSelectElement): void {
       [tField]:
         input instanceof HTMLInputElement && input.type === "checkbox"
           ? input.checked
-          : tField === "mode" || tField === "direction"
+          : tField === "mode" || tField === "direction" || tField === "industryCode"
             ? input.value
             : Number(input.value)
     });
@@ -236,7 +236,7 @@ async function saveHoldingEdit(): Promise<void> {
   const draft = holdingDraft;
   holdingEditBusy = true;
   holdingEditMessage = "";
-  render(snapshot);
+  render(snapshot, true);
   try {
     const settings = addingHolding
       ? (
@@ -265,7 +265,7 @@ async function saveHoldingEdit(): Promise<void> {
     holdingEditMessage = error instanceof Error ? error.message : "保存失败，请重试";
   } finally {
     holdingEditBusy = false;
-    render(snapshot);
+    render(snapshot, true);
   }
 }
 
@@ -727,7 +727,7 @@ const research = new StockResearchPanel({
 });
 
 function render(next: AppSnapshot, force = false): void {
-  if (!force && (ledgerDraft || tCode)) {
+  if (!force && holdingModal?.open) {
     snapshot = next;
     return;
   }
@@ -837,9 +837,115 @@ function render(next: AppSnapshot, force = false): void {
     if (inputSelection.start !== null && inputSelection.end !== null)
       input?.setSelectionRange(inputSelection.start, inputSelection.end);
   }
+  renderHoldingModal();
   renderStockMenu();
   restoreChartHover();
   lastRenderedPageKey = pageKey;
+}
+
+let holdingModal: HTMLDialogElement | null = null;
+let modalReturnFocus: { code: string; action: string } | null = null;
+let modalContentKey = "";
+function closeHoldingModal(): void {
+  if (ledgerBusy || holdingEditBusy || tBusy) return;
+  ledgerDraft = null;
+  tRoundId = undefined;
+  ledgerMessage = "";
+  holdingDraft = null;
+  addingHolding = null;
+  holdingEditMessage = "";
+  tCode = "";
+  tDraft = undefined;
+  tMessage = "";
+  holdingComposing = false;
+  render(snapshot, true);
+}
+function renderHoldingModal(): void {
+  let content = "",
+    code = "",
+    title = "",
+    key = "";
+  if (tCode) {
+    const h = snapshot.settings.holdings.find((h) => h.securityCode === tCode);
+    if (h) {
+      code = tCode;
+      title = "做 T 提醒";
+      key = `t:${code}`;
+      content = renderTSettings({ ...h, tSettings: tDraft }, nextTState(code), tBusy, tMessage);
+    } else {
+      tCode = "";
+      tDraft = undefined;
+    }
+  } else if (ledgerDraft) {
+    const h = snapshot.settings.holdings.find((h) => h.securityCode === ledgerDraft!.code);
+    if (h) {
+      code = h.securityCode;
+      key = `ledger:${code}:${ledgerDraft.mode}:${ledgerDraft.id}`;
+      title =
+        ledgerDraft.mode === "history"
+          ? "持仓详情"
+          : ledgerDraft.mode === "calibrate"
+            ? h.localLedger
+              ? "校准持仓"
+              : "首次确认持仓"
+            : ledgerDraft.mode === "correct"
+              ? "修改成交"
+              : ledgerDraft.values.side === "sell"
+                ? "卖出登记"
+                : "买入登记";
+      content = renderLedgerPanel(h, ledgerDraft, ledgerBusy, ledgerMessage);
+    } else ledgerDraft = null;
+  } else if (holdingDraft) {
+    code = holdingDraft.securityCode;
+    title = addingHolding ? "添加持仓" : "编辑持仓";
+    key = `holding:${code}`;
+    content = addingHolding
+      ? renderNewHolding()
+      : renderHoldingEditor(holdingDraft, snapshot.settings, holdingEditBusy, holdingEditMessage);
+  }
+  if (!content) {
+    if (holdingModal?.open) {
+      holdingModal.close();
+      const opener = modalReturnFocus;
+      requestAnimationFrame(() => {
+        if (opener) {
+          const target = [
+            ...rootElement.querySelectorAll<HTMLElement>("[data-code][data-action]")
+          ].find((el) => el.dataset.code === opener.code && el.dataset.action === opener.action);
+          target?.focus();
+        }
+      });
+    }
+    modalContentKey = "";
+    return;
+  }
+  if (!holdingModal?.isConnected) {
+    holdingModal = document.createElement("dialog");
+    holdingModal.className = "holding-modal";
+    holdingModal.setAttribute("aria-labelledby", "holding-modal-title");
+    holdingModal.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeHoldingModal();
+    });
+    rootElement.append(holdingModal);
+  }
+  const wasOpen = holdingModal.open,
+    same = wasOpen && key === modalContentKey;
+  const bodyScroll = holdingModal.querySelector<HTMLElement>(".holding-modal-body")?.scrollTop ?? 0;
+  const security = addingHolding ?? snapshot.settings.securities.find((s) => s.code === code);
+  const name = security?.alias || security?.name || code;
+  holdingModal.innerHTML = `<header class="holding-modal-header"><div><small>${escapeHtml(name)} · ${escapeHtml(code)}</small><h2 id="holding-modal-title">${title}</h2></div><button type="button" data-action="close-holding-modal" aria-label="关闭弹窗" ${ledgerBusy || holdingEditBusy || tBusy ? "disabled" : ""}>×</button></header><div class="holding-modal-body">${content}</div>`;
+  holdingModal.querySelector(".holding-editor > strong")?.remove();
+  if (!wasOpen) holdingModal.showModal();
+  const body = holdingModal.querySelector<HTMLElement>(".holding-modal-body");
+  if (body) body.scrollTop = same ? bodyScroll : 0;
+  if (!same) {
+    const field = holdingModal.querySelector<HTMLElement>(
+      '[data-ledger-field="quantity"], [data-holding-field="quantity"], [data-t-field="mode"]'
+    );
+    (field ?? holdingModal.querySelector<HTMLElement>("button"))?.focus();
+  }
+  modalContentKey = key;
 }
 
 interface WidgetShell {
@@ -1011,7 +1117,7 @@ function renderHoldings(next: AppSnapshot): string {
     .join("");
 
   if (!rows) {
-    return `<div class="holdings-page"><div class="scroll-list holding-list"><div class="empty-state"><strong>还没有持仓</strong><span>在下方搜索股票，填写数量与成本即可添加。</span></div>${renderNewHolding()}</div>${renderStockSearch()}</div>`;
+    return `<div class="holdings-page"><div class="scroll-list holding-list"><div class="empty-state"><strong>还没有持仓</strong><span>在下方搜索股票，填写数量与成本即可添加。</span></div></div>${renderStockSearch()}</div>`;
   }
 
   // 汇总卡直接使用风险模型（PortfolioRiskMetrics）：任一持仓缺报价时它整体返回 null，
@@ -1038,7 +1144,7 @@ function renderHoldings(next: AppSnapshot): string {
         ${next.settings.holdings.length ? '<p class="pnl-note">本地账本含已登记买卖及费用；首次确认或校准当天待补齐。未启用账本按现持仓估算。</p>' : ""}
       </div>
       ${renderRiskStatus(next)}
-      <div class="scroll-list holding-list">${!holdingDraft && holdingEditMessage ? `<div role="status" class="holding-edit-message">${escapeHtml(holdingEditMessage)}</div>` : ""}${rows}${renderNewHolding()}</div>
+      <div class="scroll-list holding-list">${!holdingDraft && holdingEditMessage ? `<div role="status" class="holding-edit-message">${escapeHtml(holdingEditMessage)}</div>` : ""}${rows}</div>
       ${renderStockSearch()}
     </div>
   `;
@@ -1068,17 +1174,6 @@ function renderHoldingRow(
   risk: HoldingRiskMetrics | undefined,
   settings: UserSettings
 ): string {
-  if (tCode === holding.securityCode)
-    return renderTSettings(
-      { ...holding, tSettings: tDraft },
-      nextTState(holding.securityCode),
-      tBusy,
-      tMessage
-    );
-  if (ledgerDraft?.code === holding.securityCode)
-    return renderLedgerPanel(holding, ledgerDraft, ledgerBusy, ledgerMessage);
-  if (holdingDraft?.securityCode === holding.securityCode)
-    return renderHoldingEditor(holdingDraft, settings, holdingEditBusy, holdingEditMessage);
   const security = securityFor(settings, holding.securityCode);
   const price = quote?.price;
   // 累计盈亏直接用风险模型的指标：它用 finitePositive 清洗过价格，且数据不安全时整体为
@@ -2013,6 +2108,11 @@ rootElement.addEventListener("compositionend", (event) => {
   }
 });
 rootElement.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && holdingModal?.open) {
+    event.preventDefault();
+    if (!event.isComposing) closeHoldingModal();
+    return;
+  }
   const handle = (event.target as HTMLElement).closest<HTMLElement>("[data-reorder]");
   if (handle && event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
     event.preventDefault();
@@ -2196,6 +2296,13 @@ rootElement.addEventListener("pointerleave", hideChartHover);
 async function handleRootClick(event: MouseEvent): Promise<void> {
   const control = (event.target as HTMLElement).closest<HTMLElement>("[data-action], [data-url]");
   if (!control || (control instanceof HTMLButtonElement && control.disabled)) return;
+  if (control.dataset.action === "close-holding-modal") {
+    closeHoldingModal();
+    return;
+  }
+  if (!holdingModal?.open && control.dataset.code && control.dataset.action)
+    modalReturnFocus = { code: control.dataset.code, action: control.dataset.action };
+
   if (control.dataset.action === "analyze-stock") {
     const security = snapshot.settings.securities.find((s) => s.code === control.dataset.code);
     closeStockMenu();
@@ -2367,7 +2474,7 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
       ledgerDraft = null;
       holdingDraft = createHoldingEditDraft(holding);
       holdingEditMessage = "";
-      render(snapshot);
+      render(snapshot, true);
       document.getElementById("holding-edit-quantity")?.focus();
     }
     return;
@@ -2377,7 +2484,7 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
       holdingDraft = null;
       addingHolding = null;
       holdingEditMessage = "";
-      render(snapshot);
+      render(snapshot, true);
     }
     return;
   }

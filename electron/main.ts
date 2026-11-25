@@ -1,3 +1,4 @@
+import { TContextService } from "../src/services/tContext.js";
 import { TTradingEngine, type TSnapshot } from "../src/domain/tTrading.js";
 import { fetchResearchHistory } from "../src/providers/stockResearch.js";
 import { StockResearchService } from "../src/services/stockResearch.js";
@@ -997,7 +998,38 @@ async function refreshFastIndices(): Promise<void> {
 
 const tTrading = new TTradingEngine();
 let tLoaded = false;
+let tContexts: TContextService | undefined;
+let tContextsBusy = false;
+function refreshTContexts(now: Date): void {
+  if (tContextsBusy || !isAShareTradingSession(now) || !marketDataCoordinator) return;
+  tContexts ??= new TContextService((instrument, time) =>
+    marketDataCoordinator.fetchIntradayOnly(instrument, config.providers.quote, {
+      marketOpen: true,
+      nowMs: +time,
+      maxSourceAgeMs: 180000
+    })
+  );
+  const enabled = config.holdings.filter((h) => h.tSettings && h.tSettings.mode !== "off");
+  if (!enabled.length) return;
+  tContextsBusy = true;
+  void (async () => {
+    let index = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(3, enabled.length) }, async () => {
+        while (index < enabled.length) {
+          const h = enabled[index++]!,
+            security = config.securities.find((s) => s.code === h.securityCode);
+          if (security)
+            await tContexts!.refresh(h, security, latestMarket, now).catch(() => undefined);
+        }
+      })
+    );
+  })().finally(() => {
+    tContextsBusy = false;
+  });
+}
 function refreshTTrading(now: Date): void {
+  refreshTContexts(now);
   const target = path.join(app.getPath("userData"), "t-trading-state.json");
   if (!tLoaded) {
     tLoaded = true;
@@ -1018,7 +1050,8 @@ function refreshTTrading(now: Date): void {
         h,
         latestQuotes.find((q) => q.code === h.securityCode),
         now,
-        !quotesLastAttemptFailed && !latestRisk.paused
+        !quotesLastAttemptFailed && !latestRisk.paused,
+        tContexts?.get(h)
       );
       for (const signal of signals)
         if (signal.mode === "active" && h.tSettings?.desktop && Notification.isSupported())

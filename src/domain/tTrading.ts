@@ -1,9 +1,11 @@
+import { assessTContext, type TContext } from "./tContext.js";
 import type { Holding } from "../config.js";
 import type { Quote } from "./types.js";
 import { ledgerBalance, estimateTradeFee } from "./localLedger.js";
 import { isAShareTradingSession, shanghaiDateKey } from "./marketClock.js";
 
 export interface TSettings {
+  industryCode: string;
   mode: "off" | "shadow" | "active";
   direction: "both" | "buy" | "sell";
   quantity: number;
@@ -23,6 +25,7 @@ export interface TSettings {
   sound: boolean;
 }
 export const DEFAULT_T_SETTINGS: TSettings = {
+  industryCode: "",
   mode: "off",
   direction: "both",
   quantity: 100,
@@ -44,6 +47,11 @@ export const DEFAULT_T_SETTINGS: TSettings = {
 export function normalizeTSettings(value: unknown): TSettings {
   if (!value || typeof value !== "object") throw new Error("做 T 设置无效");
   const s = { ...DEFAULT_T_SETTINGS, ...value } as TSettings;
+  if (
+    typeof s.industryCode !== "string" ||
+    (s.industryCode !== "" && !/^BK[0-9]{4}$/.test(s.industryCode))
+  )
+    throw new Error("行业板块代码须为空或 BK 开头的四位数字");
   if (
     !["off", "shadow", "active"].includes(s.mode) ||
     !["both", "buy", "sell"].includes(s.direction)
@@ -101,6 +109,7 @@ export interface TSimulation {
   at: string;
 }
 export interface TState {
+  contextSummary?: string;
   day: string;
   signature: string;
   samples: { at: number; price: number }[];
@@ -190,7 +199,13 @@ export class TTradingEngine {
     st.pending = undefined;
     st.status = "已按当前行情手动结束模拟";
   }
-  evaluate(h: Holding, quote: Quote | undefined, now: Date, feedSafe: boolean): TSignal[] {
+  evaluate(
+    h: Holding,
+    quote: Quote | undefined,
+    now: Date,
+    feedSafe: boolean,
+    context?: TContext
+  ): TSignal[] {
     const s = h.tSettings ?? DEFAULT_T_SETTINGS;
     const date = shanghaiDateKey(now),
       signature = JSON.stringify(s);
@@ -280,6 +295,19 @@ export class TTradingEngine {
     st.samples = st.samples.filter((p) => ms - p.at <= 300000);
     if (!st.samples.length || ms - st.samples[st.samples.length - 1]!.at >= 3000)
       st.samples.push({ at: ms, price });
+    const background = assessTContext(context, now, price);
+    st.contextSummary = background.summary;
+    const hasRound = s.mode === "shadow" ? !!st.simulation : actual.open.length > 0;
+    if (
+      !hasRound &&
+      (!background.ready ||
+        (st.pending?.side === "buy" && background.buyBlocked) ||
+        (st.pending?.side === "sell" && background.sellBlocked))
+    ) {
+      if (st.pending?.kind === "open") st.pending = undefined;
+      st.status = background.ready ? "市场或行业方向变化，撤销新开信号" : background.summary;
+      return [];
+    }
     if (st.pending && Date.parse(st.pending.expiresAt) <= ms) st.pending = undefined;
     const pending = st.pending;
     // Simulation fills only on a later quote, and only within the published price limit.
@@ -410,20 +438,35 @@ export class TTradingEngine {
         low = Math.min(...samples.map((p) => p.price)),
         high = Math.max(...samples.map((p) => p.price));
       const deviation = (price / mean - 1) * 100;
+      const deviationThreshold = Math.max(
+        s.deviationPercent,
+        Math.min(3, background.stock!.range * 0.15)
+      );
+      const reversalThreshold = Math.max(
+        s.reversalPercent,
+        Math.min(0.5, background.stock!.range * 0.05)
+      );
       if (
         s.direction !== "sell" &&
-        deviation <= -s.deviationPercent &&
-        (price / low - 1) * 100 >= s.reversalPercent
+        deviation <= -deviationThreshold &&
+        (price / low - 1) * 100 >= reversalThreshold
       )
         side = "buy";
       else if (
         s.direction !== "buy" &&
-        deviation >= s.deviationPercent &&
-        (1 - price / high) * 100 >= s.reversalPercent
+        deviation >= deviationThreshold &&
+        (1 - price / high) * 100 >= reversalThreshold
       )
         side = "sell";
       else {
         st.status = "等待偏离近5分钟采样均价并出现回稳 / 回落确认";
+        return [];
+      }
+      if (
+        (side === "buy" && background.buyBlocked) ||
+        (side === "sell" && background.sellBlocked)
+      ) {
+        st.status = `${side === "buy" ? "个股持续走弱或大盘行业同步下行，抑制先买后卖" : "个股持续走强或大盘行业同步上行，抑制先卖后买"}；${background.summary}`;
         return [];
       }
       q = Math.min(s.quantity, s.maxQuantity, available);
@@ -436,16 +479,19 @@ export class TTradingEngine {
         st.status = "临时加仓超过资金上限";
         return [];
       }
-      const target = mean;
+      const target =
+        side === "buy"
+          ? Math.min(mean, background.stock!.mean)
+          : Math.max(mean, background.stock!.mean);
       const net =
         Math.abs(target - price) * q -
         fee(s, side, q, price) -
         fee(s, side === "buy" ? "sell" : "buy", q, target);
       if (net < (q * price * s.minNetPercent) / 100) {
-        st.status = "回归采样均价的价差不足以覆盖费用和最小净价差";
+        st.status = "回归短期 / 全天参考均价的保守价差不足以覆盖费用和最小净价差";
         return [];
       }
-      reason = `偏离近5分钟采样均价 ${deviation.toFixed(2)}%，已出现${side === "buy" ? "回稳" : "回落"}；若回归均价，扣费价差估算 ${net.toFixed(2)} 元（非收益保证）`;
+      reason = `${background.summary}；全天振幅 ${background.stock!.range.toFixed(2)}%，有效偏离门槛 ${deviationThreshold.toFixed(2)}%；偏离近5分钟采样均价 ${deviation.toFixed(2)}%，已出现${side === "buy" ? "回稳" : "回落"}；若回归均价，扣费价差估算 ${net.toFixed(2)} 元（非收益保证）`;
     }
     const limit = Math.round(price * (side === "buy" ? 1.001 : 0.999) * 100) / 100;
     const signal: TSignal = {

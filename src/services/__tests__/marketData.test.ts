@@ -310,3 +310,34 @@ describe("market data coordinator", () => {
     assert.equal(result.indices.length, 3);
   });
 });
+
+it("shares lightweight intraday requests with detail views and avoids daily fetching for T context", async () => {
+  const p = providers();
+  let intradayCount = 0,
+    dailyCount = 0;
+  p.eastmoneyIntraday = async () => {
+    intradayCount++;
+    return intraday();
+  };
+  p.eastmoneyDaily = async () => {
+    dailyCount++;
+    return daily();
+  };
+  const c = new MarketDataCoordinator(p),
+    instrument = DEFAULT_MARKET_INDICES[0]!,
+    context = { marketOpen: true, nowMs };
+  await Promise.all([
+    c.fetchIntradayOnly(instrument, "eastmoney", context),
+    c.fetchIntradayOnly(instrument, "eastmoney", context)
+  ]);
+  assert.equal(intradayCount, 1);
+  assert.equal(dailyCount, 0);
+  const fresh = new MarketDataCoordinator(p);
+  intradayCount = 0;
+  await Promise.all([
+    fresh.fetchIntradayOnly(instrument, "eastmoney", context),
+    fresh.fetchDetail(instrument, "eastmoney", context)
+  ]);
+  assert.equal(intradayCount, 1);
+  assert.equal(dailyCount, 1);
+});
