@@ -1,3 +1,5 @@
+import { calculateRiskSnapshot } from "./risk.js";
+import type { Quote } from "./types.js";
 import { exportProfile, previewProfileImport } from "../settings/profile.js";
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -5,6 +7,8 @@ import { loadAppConfigFromObject, toUserSettings, assertSavableSettings } from "
 import {
   applyLedgerOperation,
   ledgerBalance,
+  ledgerPerformance,
+  estimateTradeFee,
   ledgerFingerprint,
   normalizeLocalLedger,
   type LedgerOperation
@@ -242,14 +246,166 @@ it("does not unlock on weekends, holidays or an unverified calendar year", () =>
   );
 });
 
-it("renders explicit local estimates and escapes reasons in calibration preview", () => {
+it("renders a direct save action and escapes calibration input", () => {
   const h = holding();
   const d = createLedgerDraft(h, "calibrate");
   d.values.reason = '<script>alert("x")</script>';
-  d.preview = true;
   const html = renderLedgerPanel(h, d, false, "<失败>");
-  assert.match(html, /确认校准/);
+  assert.match(html, /保存校准/);
+  assert.doesNotMatch(html, /预览校准|确认校准/);
   assert.match(html, /本地估算/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;失败&gt;/);
+});
+
+it("counts same-day cashflows and realized gains in both daily and total PnL", () => {
+  let h = holding();
+  h = applyLedgerOperation(
+    h,
+    { type: "trade", side: "buy", quantity: 1000, price: 18, fee: 5 },
+    tuesday
+  );
+  h = applyLedgerOperation(
+    h,
+    { type: "trade", side: "sell", quantity: 1000, price: 21, fee: 10 },
+    tuesday
+  );
+  const p = ledgerPerformance(h, 20, 20, tuesday)!;
+  assert.equal(p.dailyPnl, 2985);
+  assert.equal(p.totalPnl, 2985);
+  assert.equal(p.dailyStatus, "complete");
+  assert.equal(p.netInvestment, 97015);
+  assert.equal(p.breakEven, 97015 / 5000);
+  assert.ok(p.realized > 0);
+  assert.ok(Math.abs(100000 - p.costValue + p.realized - 2985) < 1);
+  const s = settings();
+  s.holdings[0] = h;
+  const quote = {
+    code: "002407",
+    price: 20,
+    previousClose: 20,
+    quality: { state: "fresh", reasons: [] },
+    updatedAt: tuesday.toISOString()
+  } as unknown as Quote;
+  const risk = calculateRiskSnapshot({
+    settings: s,
+    quotes: [quote],
+    feedHealthy: true,
+    now: tuesday
+  });
+  assert.equal(risk.holdings[0]?.dailyPnl, 2985);
+  assert.equal(risk.portfolio.dailyPnl, 2985);
+  assert.equal(risk.portfolio.totalPnl, 2985);
+});
+
+it("retains realized PnL after liquidation even without a current price", () => {
+  const h = applyLedgerOperation(
+    holding(),
+    { type: "trade", side: "sell", quantity: 5000, price: 21, fee: 10 },
+    tuesday
+  );
+  const p = ledgerPerformance(h, null, 20, tuesday)!;
+  assert.equal(h.quantity, 0);
+  assert.equal(p.dailyPnl, 4990);
+  assert.equal(p.totalPnl, 4990);
+  assert.equal(p.realized, 4990);
+  assert.equal(p.costValue, 0);
+  assert.equal(p.breakEven, null);
+});
+
+it("marks incomplete opening data and calibration day, resumes after next day", () => {
+  const h = holding();
+  assert.equal(ledgerPerformance(h, 20, 20, monday)?.dailyStatus, "calibrated");
+  assert.equal(ledgerPerformance(h, 20, 20, monday)?.dailyPnl, null);
+  assert.equal(ledgerPerformance(h, 20, null, tuesday)?.dailyStatus, "missing");
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.dailyPnl, 0);
+  const calibrated = applyLedgerOperation(
+    h,
+    { ...calibration, quantity: 6000, available: 6000 },
+    tuesday
+  );
+  assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.dailyPnl, null);
+  assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.realized, 0);
+  assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.totalPnl, 0);
+  assert.equal(
+    ledgerPerformance(calibrated, 20, 20, new Date("2026-11-25T10:00:00+08:00"))?.dailyPnl,
+    0
+  );
+});
+
+it("updates PnL after correcting fees or undoing a trade, marking estimated fees", () => {
+  let h = applyLedgerOperation(
+    holding(),
+    { type: "trade", side: "sell", quantity: 100, price: 21, fee: 5, feeEstimated: true },
+    tuesday
+  );
+  const id = h.localLedger!.events.at(-1)!.id;
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.dailyPnl, 95);
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.feeEstimated, true);
+  h = applyLedgerOperation(
+    h,
+    { type: "correct", id, quantity: 100, price: 21, fee: 10, feeEstimated: false },
+    tuesday
+  );
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.dailyPnl, 90);
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.feeEstimated, false);
+  h = applyLedgerOperation(h, { type: "void", id }, tuesday);
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.dailyPnl, 0);
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.totalPnl, 0);
+});
+
+it("orders backfilled same-day trades and rejects future, prior-day and pre-checkpoint times", () => {
+  let h = applyLedgerOperation(
+    holding(),
+    { type: "trade", side: "sell", quantity: 100, price: 21, fee: 0 },
+    tuesday
+  );
+  h = applyLedgerOperation(
+    h,
+    {
+      type: "trade",
+      side: "buy",
+      quantity: 100,
+      price: 19,
+      fee: 0,
+      at: "2026-11-24T09:40:00+08:00"
+    },
+    tuesday
+  );
+  assert.equal(h.localLedger!.events[1]!.kind, "trade");
+  assert.equal(h.localLedger!.events[1]!.at, "2026-11-24T01:40:00.000Z");
+  assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.dailyPnl, 200);
+  for (const at of ["invalid", "2026-11-24T11:00:00+08:00", "2026-11-23T10:00:00+08:00"])
+    assert.throws(
+      () =>
+        applyLedgerOperation(
+          h,
+          { type: "trade", side: "buy", quantity: 100, price: 20, fee: 0, at },
+          tuesday
+        ),
+      /成交时间/
+    );
+});
+
+it("supports direct fixed-side tickets, actual fee entry and collapses exceptional calibration into details", () => {
+  const h = holding();
+  const draft = createLedgerDraft(h, "trade");
+  draft.values.side = "sell";
+  draft.values.quantity = "100";
+  draft.values.price = "21";
+  const html = renderLedgerPanel(h, draft, false, "");
+  assert.match(html, /卖出登记/);
+  assert.doesNotMatch(html, /data-ledger-field="side"/);
+  assert.match(html, /data-action="ledger-quantity"/);
+  assert.equal(ledgerDraftOperation(draft).type, "trade");
+  draft.values.feeMode = "actual";
+  draft.values.fee = "7";
+  const operation = ledgerDraftOperation(draft);
+  assert.equal(operation.type === "trade" && operation.fee, 7);
+  assert.equal(operation.type === "trade" && operation.feeEstimated, false);
+  const details = renderLedgerPanel(h, createLedgerDraft(h, "history"), false, "错误");
+  assert.match(details, /校准持仓/);
+  assert.match(details, /已实现盈亏/);
+  assert.match(details, /错误/);
+  assert.equal(estimateTradeFee("sell", 1000, 20, 0.0003, 5, 0.0005, 0.00001), 16.2);
 });

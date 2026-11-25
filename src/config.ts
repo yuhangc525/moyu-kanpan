@@ -1,3 +1,4 @@
+import { normalizeTSettings, type TSettings } from "./domain/tTrading.js";
 import { normalizeLocalLedger, type LocalLedger } from "./domain/localLedger.js";
 import {
   normalizeWatchlistGroups,
@@ -129,6 +130,7 @@ export interface RiskSettings {
   groups: RiskGroupSettings[];
 }
 export interface Holding {
+  tSettings?: TSettings;
   localLedger?: LocalLedger;
   securityCode: string;
   quantity: number;
@@ -692,6 +694,7 @@ export function assertSavableSettings(value: unknown): void {
     if (!code || !securityCodes.has(code)) throw new Error("持仓代码无效：" + (code || "空值"));
     if (holdingCodes.has(code)) throw new Error("持仓代码重复：" + code);
     if (item.localLedger !== undefined) normalizeLocalLedger(item.localLedger);
+    if (item.tSettings !== undefined) normalizeTSettings(item.tSettings);
     if (
       quantity == null ||
       quantity < 0 ||
@@ -849,6 +852,7 @@ function normalizeHoldings(
     result.push({
       securityCode,
       ...(item.localLedger ? { localLedger: normalizeLocalLedger(item.localLedger) } : {}),
+      ...(item.tSettings ? { tSettings: normalizeTSettings(item.tSettings) } : {}),
       quantity: clampInteger(quantity, item.localLedger ? 0 : 1, MAX_HOLDING_QUANTITY),
       costPrice: round(clamp(costPrice, MIN_HOLDING_COST_PRICE, MAX_HOLDING_COST_PRICE), 4),
       groupId: riskGroupIds.has(asIdentifier(item.groupId, "all"))

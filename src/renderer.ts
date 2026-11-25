@@ -1,7 +1,11 @@
+import { renderTSettings } from "./presentation/tTrading.js";
+import { DEFAULT_T_SETTINGS, normalizeTSettings, type TSettings } from "./domain/tTrading.js";
 import {
   createLedgerDraft,
   ledgerDraftOperation,
   ledgerSummary,
+  holdingAvailability,
+  draftFee,
   renderLedgerPanel,
   type LedgerDraft
 } from "./presentation/localLedger.js";
@@ -106,6 +110,31 @@ function queueStockSearch(): void {
 function dragHandle(kind: "holdings" | "watchlist", code: string): string {
   return `<button class="sort-handle" type="button" draggable="true" data-reorder="${kind}" data-code="${escapeAttr(code)}" data-action="sort-handle" title="拖动排序；Alt + ↑ / ↓ 调整顺序" aria-label="拖动排序；Alt 加方向键调整顺序">⠿</button>`;
 }
+const lastTradeValues = new Map<string, Record<string, string>>();
+let ledgerUndo: { code: string; id: string; expected: string } | null = null;
+function openTradeDraft(
+  holding: UserSettings["holdings"][number],
+  side: "buy" | "sell"
+): LedgerDraft {
+  const draft = createLedgerDraft(holding, holding.localLedger ? "trade" : "calibrate");
+  if (!holding.localLedger) {
+    draft.pendingSide = side;
+    return draft;
+  }
+  draft.values.side = side;
+  const remembered = lastTradeValues.get(holding.securityCode);
+  if (remembered)
+    for (const key of ["quantity", "commission", "minimum", "sellTax", "transfer"])
+      draft.values[key] = remembered[key] ?? draft.values[key]!;
+  const quote = snapshot.quotes.find((q) => q.code === holding.securityCode);
+  if (quote?.price && quote.price > 0) draft.values.price = String(quote.price);
+  return draft;
+}
+let tCode = "";
+let tDraft: TSettings | undefined;
+let tBusy = false;
+let tMessage = "";
+let tRoundId: string | undefined;
 let ledgerDraft: LedgerDraft | null = null;
 let ledgerBusy = false;
 let ledgerMessage = "";
@@ -116,14 +145,9 @@ async function saveLedger(operation?: LedgerOperation): Promise<void> {
     const holding = snapshot.settings.holdings.find((h) => h.securityCode === draft.code);
     if (!holding) throw new Error("持仓已不存在");
     const action = operation ?? ledgerDraftOperation(draft);
-    // Validate before showing the calibration confirmation; persist only through trusted IPC.
+    if (action.type === "trade" && tRoundId) action.tRoundId = tRoundId;
+    // Validate locally for immediate feedback; persist through trusted IPC.
     applyLedgerOperation(holding, action);
-    if (action.type === "calibrate" && !draft.preview) {
-      draft.preview = true;
-      ledgerMessage = "请核对上述差异，再确认校准";
-      render(snapshot, true);
-      return;
-    }
     ledgerBusy = true;
     ledgerMessage = "";
     render(snapshot, true);
@@ -133,9 +157,33 @@ async function saveLedger(operation?: LedgerOperation): Promise<void> {
       expected: draft.expected,
       operation: action
     });
+    const updated = result.settings.holdings.find((h) => h.securityCode === draft.code)!;
     snapshot = { ...snapshot, settings: result.settings };
-    ledgerDraft = null;
-    showToast(action.type === "calibrate" ? "持仓已校准" : "账本已更新");
+    if (action.type === "trade") lastTradeValues.set(draft.code, { ...draft.values });
+    const latest = await window.floatingStock.getSnapshot();
+    snapshot = { ...latest, settings: result.settings };
+    tRoundId = undefined;
+    ledgerDraft =
+      action.type === "calibrate" && draft.pendingSide
+        ? openTradeDraft(updated, draft.pendingSide)
+        : null;
+    if (action.type === "trade") {
+      const trade = updated.localLedger!.events.find(
+        (e) => e.kind === "trade" && !holding.localLedger?.events.some((old) => old.id === e.id)
+      )!;
+      ledgerUndo = {
+        code: draft.code,
+        id: trade.id,
+        expected: JSON.stringify([
+          updated.quantity,
+          updated.costPrice,
+          updated.localLedger?.revision,
+          updated.localLedger?.events.length,
+          updated.localLedger?.events.at(-1)?.id
+        ])
+      };
+      showToast("成交已登记，持仓与盈亏已更新", "ledger:" + trade.id);
+    } else showToast(action.type === "calibrate" ? "持仓已校准" : "账本已更新");
   } catch (error) {
     ledgerMessage = error instanceof Error ? error.message : "保存失败，请重试";
   } finally {
@@ -149,14 +197,30 @@ let holdingEditMessage = "";
 let holdingComposing = false;
 
 function updateHoldingDraft(input: HTMLInputElement | HTMLSelectElement): void {
+  const tField = input.dataset.tField as keyof TSettings | undefined;
+  if (tField && tDraft && !tBusy) {
+    Object.assign(tDraft, {
+      [tField]:
+        input instanceof HTMLInputElement && input.type === "checkbox"
+          ? input.checked
+          : tField === "mode" || tField === "direction"
+            ? input.value
+            : Number(input.value)
+    });
+  }
   const ledgerField = input.dataset.ledgerField;
   if (ledgerDraft && ledgerField && !ledgerBusy) {
     ledgerDraft.values[ledgerField] = input.value;
-    ledgerDraft.preview = false;
+    if (ledgerField === "time") ledgerDraft.timeEdited = true;
+    const feeSummary = document.querySelector("[data-ledger-fee-summary]");
+    if (feeSummary)
+      feeSummary.textContent =
+        (ledgerDraft.values.feeMode === "actual"
+          ? "实际 " + ledgerDraft.values.fee
+          : "估算 " + draftFee(ledgerDraft).toFixed(2)) + " 元";
     const status = document.querySelector(".ledger-editor [role='status']");
-    if (status) status.textContent = "内容已修改，保存前将重新预览";
-    const submit = document.querySelector(".ledger-editor button[type='submit']");
-    if (submit && ledgerDraft.mode === "calibrate") submit.textContent = "预览校准";
+    if (status) status.textContent = "";
+    ledgerMessage = "";
   }
   const field = input.dataset.holdingField;
   if (
@@ -663,7 +727,7 @@ const research = new StockResearchPanel({
 });
 
 function render(next: AppSnapshot, force = false): void {
-  if (!force && ledgerDraft) {
+  if (!force && (ledgerDraft || tCode)) {
     snapshot = next;
     return;
   }
@@ -956,7 +1020,10 @@ function renderHoldings(next: AppSnapshot): string {
   const portfolio = next.risk.portfolio;
   // 成本额不依赖行情，可以对全部持仓求和，用于计算累计盈亏百分比。
   const costValue = next.settings.holdings.reduce(
-    (sum, holding) => sum + holding.costPrice * holding.quantity,
+    (sum, holding) =>
+      sum +
+      (next.risk.holdings.find((h) => h.securityCode === holding.securityCode)?.investedBasis ??
+        holding.costPrice * holding.quantity),
     0
   );
   const totalPercent =
@@ -968,7 +1035,7 @@ function renderHoldings(next: AppSnapshot): string {
         <span><small>持仓市值</small><strong>${formatMoney(portfolio.marketValue)}</strong></span>
         <span class="${numberDirection(portfolio.dailyPnl)}"><small>今日盈亏*${formatRLabel(portfolio.dailyPnlR)}</small><strong>${formatSignedMoney(portfolio.dailyPnl)}</strong></span>
         <span class="${numberDirection(portfolio.totalPnl)}"><small>累计盈亏${formatRLabel(portfolio.totalPnlR)}</small><strong>${formatSignedMoney(portfolio.totalPnl)} / ${formatPercent(totalPercent)}</strong></span>
-        ${next.settings.holdings.length ? '<p class="pnl-note">* 当日有买卖时，今日盈亏仅供参考</p>' : ""}
+        ${next.settings.holdings.length ? '<p class="pnl-note">本地账本含已登记买卖及费用；首次确认或校准当天待补齐。未启用账本按现持仓估算。</p>' : ""}
       </div>
       ${renderRiskStatus(next)}
       <div class="scroll-list holding-list">${!holdingDraft && holdingEditMessage ? `<div role="status" class="holding-edit-message">${escapeHtml(holdingEditMessage)}</div>` : ""}${rows}${renderNewHolding()}</div>
@@ -992,12 +1059,22 @@ function renderNewHolding(): string {
     .replace(">保存</button>", ">添加持仓</button>");
 }
 
+function nextTState(code: string) {
+  return snapshot.tTrading?.[code];
+}
 function renderHoldingRow(
   holding: UserSettings["holdings"][number],
   quote: Quote | undefined,
   risk: HoldingRiskMetrics | undefined,
   settings: UserSettings
 ): string {
+  if (tCode === holding.securityCode)
+    return renderTSettings(
+      { ...holding, tSettings: tDraft },
+      nextTState(holding.securityCode),
+      tBusy,
+      tMessage
+    );
   if (ledgerDraft?.code === holding.securityCode)
     return renderLedgerPanel(holding, ledgerDraft, ledgerBusy, ledgerMessage);
   if (holdingDraft?.securityCode === holding.securityCode)
@@ -1010,23 +1087,46 @@ function renderHoldingRow(
   const profit = risk?.totalPnl ?? null;
   const profitPercent = risk?.totalPnlPercent ?? null;
   const dailyDirection = quoteDirection(quote);
+  const available = holdingAvailability(holding);
+  const dailyLabel =
+    risk?.pnlStatus === "calibrated"
+      ? "已校准"
+      : risk?.pnlStatus === "missing"
+        ? "待补齐"
+        : formatSignedMoney(risk?.dailyPnl);
 
   return `
     <article data-stock-code="${holding.securityCode}" data-sort-code="${holding.securityCode}" data-sort-kind="holdings" class="quote-row holding-row ${dailyDirection}" ${marketDetailAttributes("stock", security?.market ?? quote?.market, holding.securityCode)}>
       <div class="quote-name">
         ${dragHandle("holdings", holding.securityCode)}<strong>${escapeHtml(security?.alias || security?.name || quote?.name || holding.securityCode)}</strong>
-        <span>${security?.market ?? quote?.market ?? ""}.${holding.securityCode} · ${formatQuantity(holding.quantity)}股 @ ${formatNumber(holding.costPrice)}${renderQuoteQuality(quote)}${renderHoldingRiskHint(risk)}</span>
-        <button type="button" class="holding-edit-button" data-action="edit-holding" data-code="${escapeAttr(holding.securityCode)}" ${holdingDraft || holdingEditBusy ? "disabled" : ""}>编辑备注</button>
-        <span class="ledger-summary">${escapeHtml(ledgerSummary(holding))}</span>
-        <div class="ledger-actions"><button type="button" data-action="ledger-calibrate" data-code="${escapeAttr(holding.securityCode)}">校准持仓</button><button type="button" data-action="ledger-trade" data-code="${escapeAttr(holding.securityCode)}" ${holding.localLedger ? "" : "disabled"}>登记成交</button></div>
+        <span>${security?.market ?? quote?.market ?? ""}.${holding.securityCode} · 成本均价 ${formatNumber(holding.costPrice)}${renderQuoteQuality(quote)}${renderHoldingRiskHint(risk)}</span>
+
       </div>
       <div class="holding-metrics">
         <span><small>现价</small><strong>${formatNumber(price)}</strong></span>
-        <span class="${numberDirection(risk?.dailyPnl)}"><small>今日</small><strong>${formatSignedMoney(risk?.dailyPnl)}</strong></span>
+        <span class="${numberDirection(risk?.dailyPnl)}"><small>今日${risk?.feeEstimated ? " · 估算" : ""}</small><strong>${dailyLabel}</strong></span>
         <span class="${numberDirection(profit)}"><small>累计${formatRLabel(risk?.totalPnlR)}</small><strong>${formatSignedMoney(profit)} / ${formatPercent(profitPercent)}</strong></span>
       </div>
+      <div class="holding-footer">
+        <div class="holding-inventory" aria-label="持仓与可卖数量" title="${escapeAttr(ledgerSummary(holding))}"><span>持仓 <b>${formatQuantity(holding.quantity)}</b></span><span>可卖 <b>${available === null ? "待确认" : formatQuantity(available)}</b></span><small>本地估算</small></div>
+        <div class="ledger-actions" aria-label="持仓操作">
+          <button type="button" data-action="ledger-buy" data-code="${escapeAttr(holding.securityCode)}">买入</button>
+          <button type="button" data-action="ledger-sell" data-code="${escapeAttr(holding.securityCode)}" ${available === 0 ? 'disabled title="无可卖股份"' : ""}>卖出</button>
+          <button type="button" data-action="t-settings" data-code="${escapeAttr(holding.securityCode)}">做 T${holding.tSettings?.mode === "active" ? " · 提醒" : holding.tSettings?.mode === "shadow" ? " · 模拟" : ""}</button>
+          <button type="button" data-action="ledger-more" data-code="${escapeAttr(holding.securityCode)}">更多</button>
+        </div>
+      </div>
+      ${renderTSignal(holding)}
     </article>
   `;
+}
+function renderTSignal(h: UserSettings["holdings"][number]): string {
+  const st = nextTState(h.securityCode),
+    pending = st?.pending;
+  if (!h.tSettings || h.tSettings.mode === "off") return "";
+  const valid =
+    pending && Date.parse(pending.expiresAt) > Date.now() && pending.mode === h.tSettings.mode;
+  return `<div class="t-cue"><span>${valid ? `${pending.side === "buy" ? "买入" : "卖出"}上限 ${pending.quantity} 股 · 参考 ${pending.price} · ${pending.side === "buy" ? "最高买价" : "最低卖价"} ${pending.limit} · 60秒内有效。` : ""}${escapeHtml(st?.status ?? "等待开始观察")}</span>${valid && pending.mode === "active" ? `<button data-action="t-register" data-code="${h.securityCode}">按提示登记${pending.side === "buy" ? "买入" : "卖出"}</button>` : ""}</div>`;
 }
 
 function renderQuoteList(codes: string[], next: AppSnapshot): string {
@@ -1974,6 +2074,7 @@ rootElement.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape" && ledgerDraft && !ledgerBusy && !event.isComposing) {
     ledgerDraft = null;
+    tRoundId = undefined;
     render(snapshot, true);
     return;
   }
@@ -1985,6 +2086,32 @@ rootElement.addEventListener("keydown", (event) => {
   }
 });
 rootElement.addEventListener("submit", (event) => {
+  if ((event.target as HTMLElement).matches(".t-settings")) {
+    event.preventDefault();
+    void (async () => {
+      if (!tDraft || tBusy) return;
+      try {
+        tBusy = true;
+        tMessage = "";
+        normalizeTSettings(tDraft);
+        const result = await window.floatingStock!.portfolioAction({
+          action: "t-settings",
+          code: tCode,
+          settings: tDraft
+        });
+        snapshot = { ...snapshot, settings: result.settings };
+        tCode = "";
+        tDraft = undefined;
+        showToast("做 T 设置已保存");
+      } catch (error) {
+        tMessage = error instanceof Error ? error.message : "保存失败";
+      } finally {
+        tBusy = false;
+        render(snapshot, true);
+      }
+    })();
+    return;
+  }
   if ((event.target as HTMLElement).matches(".research-form, .research-question-form")) {
     event.preventDefault();
     void research.submit((event.target as HTMLElement).matches(".research-question-form"));
@@ -2089,6 +2216,23 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
     if (!undoToken || !window.floatingStock) return;
     const token = undoToken;
     undoToken = "";
+    if (token.startsWith("ledger:") && ledgerUndo) {
+      try {
+        const result = await window.floatingStock.portfolioAction({
+          action: "ledger",
+          code: ledgerUndo.code,
+          expected: ledgerUndo.expected,
+          operation: { type: "void", id: ledgerUndo.id }
+        });
+        snapshot = { ...(await window.floatingStock.getSnapshot()), settings: result.settings };
+        ledgerUndo = null;
+        render(snapshot, true);
+        showToast("已撤销本地成交登记");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "撤销失败");
+      }
+      return;
+    }
     try {
       const result = await window.floatingStock.portfolioAction({ action: "undo", token });
       snapshot = { ...snapshot, settings: result.settings };
@@ -2122,11 +2266,69 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
       await manageStock("remove-all");
     return;
   }
+  if (control.dataset.action === "t-dismiss" || control.dataset.action === "t-end") {
+    try {
+      await window.floatingStock!.portfolioAction({
+        action: "t-control",
+        code: control.dataset.code!,
+        command: control.dataset.action === "t-end" ? "end-simulation" : "dismiss",
+        id: control.dataset.id
+      });
+      snapshot = await window.floatingStock!.getSnapshot();
+      render(snapshot, true);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "操作失败");
+    }
+    return;
+  }
+  if (control.dataset.action === "t-close") {
+    if (!tBusy) {
+      tCode = "";
+      tDraft = undefined;
+      render(snapshot, true);
+    }
+    return;
+  }
+  if (control.dataset.action === "t-settings" || control.dataset.action === "t-register") {
+    const h = snapshot.settings.holdings.find((h) => h.securityCode === control.dataset.code);
+    if (!h || ledgerBusy || tBusy) return;
+    ledgerDraft = null;
+    holdingDraft = null;
+    if (control.dataset.action === "t-register") {
+      const pending = nextTState(h.securityCode)?.pending;
+      if (
+        !pending ||
+        h.tSettings?.mode !== "active" ||
+        pending.mode !== "active" ||
+        Date.parse(pending.expiresAt) <= Date.now()
+      ) {
+        showToast("提示已过期，请等待新的机会");
+        return;
+      }
+      ledgerDraft = openTradeDraft(h, pending.side);
+      ledgerDraft.values.quantity = String(pending.quantity);
+      tRoundId = pending.roundId;
+      ledgerDraft.values.tRoundId = pending.roundId;
+    } else {
+      tCode = h.securityCode;
+      tDraft = structuredClone(h.tSettings ?? DEFAULT_T_SETTINGS);
+      tMessage = "";
+    }
+    render(snapshot, true);
+    return;
+  }
   if (control.dataset.action?.startsWith("ledger-")) {
     if (ledgerBusy) return;
     const action = control.dataset.action;
+    if (action === "ledger-buy" || action === "ledger-sell") tRoundId = undefined;
+    if (action === "ledger-quantity" && ledgerDraft) {
+      ledgerDraft.values.quantity = control.dataset.quantity ?? "";
+      render(snapshot, true);
+      return;
+    }
     if (action === "ledger-close") {
       ledgerDraft = null;
+      tRoundId = undefined;
       render(snapshot, true);
       return;
     }
@@ -2138,15 +2340,20 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
     const code = control.dataset.code ?? ledgerDraft?.code;
     const holding = snapshot.settings.holdings.find((h) => h.securityCode === code);
     if (!holding || holdingDraft) return;
-    ledgerDraft = createLedgerDraft(
-      holding,
-      action === "ledger-calibrate"
-        ? "calibrate"
-        : action === "ledger-correct"
-          ? "correct"
-          : "trade",
-      control.dataset.id
-    );
+    ledgerDraft =
+      action === "ledger-buy" || action === "ledger-sell"
+        ? openTradeDraft(holding, action === "ledger-buy" ? "buy" : "sell")
+        : createLedgerDraft(
+            holding,
+            action === "ledger-calibrate"
+              ? "calibrate"
+              : action === "ledger-correct"
+                ? "correct"
+                : action === "ledger-more"
+                  ? "history"
+                  : "trade",
+            control.dataset.id
+          );
     ledgerMessage = "";
     render(snapshot, true);
     return;
@@ -2157,6 +2364,7 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
       (item) => item.securityCode === control.dataset.code
     );
     if (holding) {
+      ledgerDraft = null;
       holdingDraft = createHoldingEditDraft(holding);
       holdingEditMessage = "";
       render(snapshot);

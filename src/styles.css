@@ -1322,12 +1322,50 @@ h1 {
 .research-warning, .research-message { color: #ffd166; }
 .research-source-link { font-size: 10px !important; padding: 2px 5px !important; }
 
-/* Local holdings ledger shares the existing compact editor. */
-.ledger-summary { white-space: normal !important; line-height: 1.6; overflow-wrap: anywhere; }
-.ledger-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
-.ledger-actions button, .ledger-history button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; padding: 3px 6px; cursor: pointer; font: inherit; }
-.ledger-actions button:disabled { opacity: .45; cursor: default; }
-.ledger-editor p { font-size: 11px; line-height: 1.6; opacity: .8; }
-.ledger-editor details { margin-top: 10px; font-size: 11px; }
-.ledger-history { padding-left: 16px; max-height: 220px; overflow: auto; }
-.ledger-history li { margin: 8px 0; overflow-wrap: anywhere; line-height: 1.6; }
+/* Compact local ledger controls occupy their own row inside each holding. */
+.holding-list { grid-auto-rows: max-content; }
+.holding-row { row-gap: 7px; }
+.holding-footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; padding-top: 5px; border-top: 1px solid rgb(255 255 255 / 0.05); }
+.ledger-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgb(237 242 244 / 0.45); font-size: 9px; line-height: 1.5; }
+.ledger-actions { display: flex; flex: 0 0 auto; gap: 3px; }
+.ledger-actions button, .ledger-history button { appearance: none; box-sizing: border-box; color: rgb(237 242 244 / 0.66); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 3px 6px; font-family: inherit; font-size: 10px; font-weight: 400; line-height: 16px; white-space: nowrap; cursor: pointer; transition: background 120ms, color 120ms; }
+.ledger-actions button:hover:not(:disabled), .ledger-history button:hover:not(:disabled) { background: rgb(255 255 255 / 0.08); color: #edf2f4; }
+.ledger-actions button:focus-visible, .ledger-history button:focus-visible { outline: 1px solid rgb(237 242 244 / 0.66); outline-offset: 1px; }
+.ledger-actions button:disabled { opacity: .3; cursor: default; }
+.ledger-editor { gap: 6px; padding: 10px; }
+.ledger-editor > strong { font-size: 12px; }
+.ledger-editor p { margin: 2px 0; font-size: 10px; line-height: 1.5; color: rgb(237 242 244 / 0.55); }
+.ledger-editor .holding-edit-fields { gap: 6px 10px; }
+.ledger-editor .holding-edit-fields label { font-size: 10px; gap: 3px; }
+.ledger-editor .holding-edit-fields input, .ledger-editor .holding-edit-fields select { padding: 4px 6px; font-size: 11px; }
+.ledger-editor details { margin-top: 4px; font-size: 10px; color: rgb(237 242 244 / 0.62); }
+.ledger-editor summary { cursor: pointer; }
+.ledger-editor [role="status"] { font-size: 10px; line-height: 1.5; }
+.ledger-editor [role="status"]:empty { display: none; }
+.ledger-history { padding-left: 16px; max-height: 180px; overflow: auto; }
+.ledger-history li { margin: 6px 0; overflow-wrap: anywhere; line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { .ledger-actions button { transition: none; } }
+
+/* Quantity stays readable; secondary account details live behind More. */
+.holding-footer { flex-wrap: wrap; }
+.holding-inventory { display: flex; flex: 1 1 170px; align-items: baseline; gap: 12px; min-width: 0; font-size: 10px; white-space: nowrap; color: rgb(237 242 244 / 0.62); }
+.holding-inventory b { font-size: 12px; font-weight: 600; color: #edf2f4; font-variant-numeric: tabular-nums; }
+.holding-inventory small { font-size: 9px; color: rgb(237 242 244 / 0.45); }
+.holding-footer > .ledger-actions { margin-left: auto; }
+.ledger-editor > strong small { font-size: 9px; font-weight: 400; color: rgb(237 242 244 / 0.52); margin-left: 6px; }
+.ledger-detail-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; font-size: 10px; }
+.ledger-detail-metrics span { display: grid; gap: 3px; color: rgb(237 242 244 / 0.62); }
+.ledger-detail-metrics b { font-size: 12px; color: #edf2f4; font-variant-numeric: tabular-nums; }
+.ledger-extra .holding-edit-fields { margin-top: 7px; }
+.ledger-editor .holding-edit-actions { margin-top: 3px; }
+@media (max-width: 420px) {
+  .holding-row { grid-template-columns: minmax(85px,.8fr) minmax(0,1.6fr); }
+  .holding-metrics { grid-template-columns: 36px 42px minmax(65px,1fr); gap: 5px; }
+  .holding-metrics strong { font-size: 10px; }
+}
+
+.t-cue { grid-column:1 / -1; font-size:10px; line-height:1.5; color:rgb(237 242 244 / 0.62); }
+.t-cue button { margin-left:6px; font-size:10px; color:inherit; background:transparent; border:1px solid rgb(255 255 255 / 0.12); border-radius:4px; cursor:pointer; }
+.t-settings { font-size:11px; }
+.t-settings p { font-size:10px; line-height:1.6; margin:3px 0; }
+.t-settings details { margin:4px 0; }

@@ -1,3 +1,4 @@
+import { normalizeTSettings } from "../domain/tTrading.js";
 import { normalizeLocalLedger, type LocalLedger } from "../domain/localLedger.js";
 import { membershipGroupIds, setMembershipGroups } from "../domain/watchlistGroups.js";
 import type {
@@ -469,6 +470,7 @@ function validateHoldings(
         "groupId",
         "note",
         "alertRules",
+        "tSettings",
         "localLedger"
       ]),
       path,
@@ -480,6 +482,14 @@ function validateHoldings(
       return issues.push(error(`${path}.securityCode`, "必须先在 securities 中定义"));
     if (seen.has(code)) return issues.push(error(`${path}.securityCode`, "持仓代码重复"));
     seen.add(code);
+    if (entry.tSettings !== undefined) {
+      try {
+        normalizeTSettings(entry.tSettings);
+      } catch {
+        issues.push(error(`${path}.tSettings`, "做 T 设置无效"));
+        return;
+      }
+    }
     let localLedger: LocalLedger | undefined;
     if (entry.localLedger !== undefined) {
       try {
@@ -517,6 +527,7 @@ function validateHoldings(
     items.push({
       securityCode: code,
       ...(localLedger ? { localLedger } : {}),
+      ...(entry.tSettings ? { tSettings: normalizeTSettings(entry.tSettings) } : {}),
       quantity,
       costPrice,
       groupId: groupIds.has(groupId) ? groupId : "all",

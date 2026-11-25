@@ -1,3 +1,4 @@
+import { TTradingEngine, type TSnapshot } from "../src/domain/tTrading.js";
 import { fetchResearchHistory } from "../src/providers/stockResearch.js";
 import { StockResearchService } from "../src/services/stockResearch.js";
 import { applyPortfolioAction, restoreWatchlistItem } from "../src/domain/portfolioActions.js";
@@ -994,6 +995,50 @@ async function refreshFastIndices(): Promise<void> {
   }
 }
 
+const tTrading = new TTradingEngine();
+let tLoaded = false;
+function refreshTTrading(now: Date): void {
+  const target = path.join(app.getPath("userData"), "t-trading-state.json");
+  if (!tLoaded) {
+    tLoaded = true;
+    try {
+      const raw = JSON.parse(fs.readFileSync(target, "utf8")) as TSnapshot;
+      if (raw && typeof raw === "object") {
+        tTrading.states = raw;
+        for (const st of Object.values(tTrading.states))
+          if (st && typeof st === "object") st.samples = [];
+      }
+    } catch {
+      /* Start clean when no local observations exist. */
+    }
+  }
+  for (const h of config.holdings) {
+    try {
+      const signals = tTrading.evaluate(
+        h,
+        latestQuotes.find((q) => q.code === h.securityCode),
+        now,
+        !quotesLastAttemptFailed && !latestRisk.paused
+      );
+      for (const signal of signals)
+        if (signal.mode === "active" && h.tSettings?.desktop && Notification.isSupported())
+          new Notification({
+            title: `${h.securityCode} 做 T ${signal.side === "buy" ? "买入" : "卖出"}机会`,
+            body: `参考 ${signal.price}，数量上限 ${signal.quantity} 股。${signal.reason}；60秒失效，请核对后登记实际成交。`,
+            silent: !h.tSettings.sound
+          }).show();
+    } catch {
+      delete tTrading.states[h.securityCode];
+    }
+  }
+  try {
+    fs.writeFileSync(target + ".tmp", JSON.stringify(tTrading.states));
+    fs.renameSync(target + ".tmp", target);
+  } catch {
+    for (const st of Object.values(tTrading.states))
+      st.status += "（观察状态保存失败，重启可能丢失模拟记录）";
+  }
+}
 async function refreshRisk(now: Date): Promise<void> {
   if (!alertEngine) return;
   const stalled = isQuoteFeedStalled({
@@ -1009,6 +1054,7 @@ async function refreshRisk(now: Date): Promise<void> {
     feedHealthy: !quotesLastAttemptFailed && !stalled,
     now
   });
+  refreshTTrading(now);
   const evaluation = alertEngine.evaluate(buildAlertCandidates(config, calculated), {
     now,
     mode: config.risk.mode,
@@ -1397,6 +1443,7 @@ function snapshot(): AppSnapshot {
     news: latestNews,
     market: latestMarket,
     risk: latestRisk,
+    tTrading: tTrading.states,
     ai: aiStatusForRenderer(),
     errors: latestErrors,
     updatedAt: now.toISOString(),
@@ -1563,6 +1610,22 @@ function registerIpc(): void {
   handleTrusted("portfolio:action", async (_event, value: unknown) => {
     if (settingsSaveInProgress) throw new Error("设置正在保存，请稍后重试");
     const request = value as { action?: string; token?: string } | null;
+    if (request?.action === "t-control") {
+      const control = value as { code: string; command: string; id?: string };
+      const holding = config.holdings.find((h) => h.securityCode === control.code);
+      if (!holding) throw new Error("持仓不存在");
+      if (control.command === "dismiss") tTrading.dismiss(control.code, control.id ?? "");
+      else if (control.command === "end-simulation")
+        tTrading.endSimulation(
+          holding,
+          latestQuotes.find((q) => q.code === control.code),
+          new Date()
+        );
+      else throw new Error("未知做 T 操作");
+      refreshTTrading(new Date());
+      pushSnapshot();
+      return { settings: settingsForRenderer(config) };
+    }
     if (request?.action === "undo") {
       const entry = removals.get(request.token ?? "");
       if (!entry || entry.expires < Date.now()) throw new Error("撤销已过期");
@@ -1801,6 +1864,18 @@ async function saveSettings(
 
     latestErrors = latestErrors.filter((error) => !error.startsWith("shortcut:"));
     config = preserveRuntimeSecrets(saved, previous);
+    latestRisk = {
+      ...latestRisk,
+      ...calculateRiskSnapshot({
+        settings: config,
+        quotes: latestQuotes,
+        feedHealthy: latestRisk.dataSafe,
+        now: new Date()
+      }),
+      paused: latestRisk.paused,
+      pausedThroughDate: latestRisk.pausedThroughDate,
+      recentEvents: latestRisk.recentEvents
+    };
     setAiReadyStatus();
     applyWindowPreferences();
     updateTrayMenu();

@@ -1,3 +1,4 @@
+import { ledgerPerformance } from "./localLedger.js";
 import type { Holding, RiskSettings, UserSettings } from "../config.js";
 import type {
   AlertRuleType,
@@ -51,7 +52,8 @@ export function calculateRiskSnapshot(input: RiskCalculationInput): RiskSnapshot
       nameMap.get(holding.securityCode) ?? holding.securityCode,
       quoteMap.get(holding.securityCode),
       settings.risk,
-      input.feedHealthy
+      input.feedHealthy,
+      input.now ?? new Date()
     )
   );
   const groups = calculateGroups(holdings, settings.risk);
@@ -197,18 +199,38 @@ function calculateHolding(
   name: string,
   quote: Quote | undefined,
   risk: RiskSettings,
-  feedHealthy: boolean
+  feedHealthy: boolean,
+  now: Date
 ): HoldingRiskMetrics {
   const price = finitePositive(quote?.price) ? quote.price : null;
   const previousClose = finitePositive(quote?.previousClose) ? quote.previousClose : null;
   const quoteSafe = isQuoteAlertSafe(quote);
   const dataSafe = feedHealthy && quoteSafe && price != null && previousClose != null;
   const marketValue = price == null ? null : price * holding.quantity;
-  const dailyPnl =
+  let dailyPnl =
     price == null || previousClose == null ? null : (price - previousClose) * holding.quantity;
-  const totalPnl = price == null ? null : (price - holding.costPrice) * holding.quantity;
-  const totalPnlPercent =
+  let totalPnl = price == null ? null : (price - holding.costPrice) * holding.quantity;
+  let totalPnlPercent =
     price == null ? null : ((price - holding.costPrice) / holding.costPrice) * 100;
+  let pnlStatus: "complete" | "calibrated" | "missing" | undefined;
+  let feeEstimated = false;
+  let investedBasis = holding.quantity * holding.costPrice;
+  if (holding.localLedger) {
+    try {
+      const performance = ledgerPerformance(holding, price, previousClose, now)!;
+      dailyPnl = performance.dailyPnl;
+      totalPnl = performance.totalPnl;
+      totalPnlPercent = performance.totalPnlPercent;
+      pnlStatus = performance.dailyStatus;
+      feeEstimated = performance.feeEstimated;
+      investedBasis = performance.investedBasis;
+    } catch {
+      dailyPnl = null;
+      totalPnl = null;
+      totalPnlPercent = null;
+      pnlStatus = "missing";
+    }
+  }
   const stop = holding.alertRules.stopLossPrice;
   const plannedRiskAmount =
     stop != null && stop < holding.costPrice ? (holding.costPrice - stop) * holding.quantity : null;
@@ -266,6 +288,7 @@ function calculateHolding(
     changePercent: quote?.changePercent ?? null,
     marketValue,
     dailyPnl,
+    ...(pnlStatus ? { pnlStatus, feeEstimated, investedBasis } : {}),
     totalPnl,
     totalPnlPercent,
     totalPnlR: ratio(totalPnl, risk.oneR),

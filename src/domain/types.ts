@@ -269,6 +269,9 @@ export interface RiskViolation {
 }
 
 export interface HoldingRiskMetrics {
+  investedBasis?: number;
+  pnlStatus?: "complete" | "calibrated" | "missing";
+  feeEstimated?: boolean;
   securityCode: string;
   name: string;
   price: number | null;
@@ -356,6 +359,7 @@ export interface RiskSnapshot {
   updatedAt: string;
 }
 export interface AppSnapshot {
+  tTrading?: import("./tTrading.js").TSnapshot;
   quotes: Quote[];
   news: Array<NewsItem & { analysis?: NewsAnalysis }>;
   market: MarketOverview;

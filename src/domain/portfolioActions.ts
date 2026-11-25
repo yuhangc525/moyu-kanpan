@@ -1,9 +1,12 @@
+import { normalizeTSettings, type TSettings } from "./tTrading.js";
 import type { Security, UserSettings, WatchlistMembership } from "../config.js";
 import { applyHoldingEdit } from "./holdingEdit.js";
 import { applyLedgerOperation, ledgerFingerprint, type LedgerOperation } from "./localLedger.js";
 import { membershipGroupIds, setMembershipGroups } from "./watchlistGroups.js";
 
 export type PortfolioAction =
+  | { action: "t-control"; code: string; command: "dismiss" | "end-simulation"; id?: string }
+  | { action: "t-settings"; code: string; settings: TSettings }
   | { action: "ledger"; code: string; expected: string; operation: LedgerOperation }
   | { action: "add"; security: Security; quantity: number; costPrice: number }
   | { action: "reorder"; kind: "holdings" | "watchlist"; code: string; targetCode: string }
@@ -18,6 +21,12 @@ export function applyPortfolioAction(settings: UserSettings, value: unknown): Us
   if (!value || typeof value !== "object") throw new Error("操作无效");
   const request = value as Record<string, unknown>;
   const next = structuredClone(settings);
+  if (request.action === "t-settings") {
+    const holding = next.holdings.find((h) => h.securityCode === request.code);
+    if (!holding) throw new Error("持仓不存在");
+    holding.tSettings = normalizeTSettings(request.settings);
+    return next;
+  }
   if (request.action === "ledger") {
     const index = next.holdings.findIndex((item) => item.securityCode === request.code);
     const holding = next.holdings[index];
