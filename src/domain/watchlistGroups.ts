@@ -1,4 +1,5 @@
 import type { UserSettings, WatchlistGroup, WatchlistMembership } from "../config.js";
+import { isHoldingVisible } from "./holdingVisibility.js";
 
 export const DEFAULT_WATCHLIST_GROUP = { id: "all", name: "默认分组" };
 export const MAX_WATCHLIST_GROUPS = 20;
@@ -59,8 +60,14 @@ export function removeWatchlistGroup(settings: UserSettings, id: string): void {
   }
 }
 
-export function visibleWatchlistCodes(settings: UserSettings, groupId = ""): string[] {
-  const holdingCodes = settings.holdings.map((item) => item.securityCode);
+export function visibleWatchlistCodes(
+  settings: UserSettings,
+  groupId = "",
+  now = new Date()
+): string[] {
+  const holdingCodes = settings.holdings
+    .filter((item) => isHoldingVisible(item, now))
+    .map((item) => item.securityCode);
   if (groupId === HOLDINGS_WATCHLIST_GROUP_ID) return [...new Set(holdingCodes)];
   const codes = [...settings.watchlist]
     .filter((item) => item.visible && (!groupId || membershipGroupIds(item).includes(groupId)))

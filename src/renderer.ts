@@ -10,6 +10,7 @@ import {
   type LedgerDraft
 } from "./presentation/localLedger.js";
 import { applyLedgerOperation, type LedgerOperation } from "./domain/localLedger.js";
+import { isHoldingVisible } from "./domain/holdingVisibility.js";
 import { StockResearchPanel } from "./presentation/stockResearch.js";
 import {
   createHoldingEditDraft,
@@ -1106,6 +1107,7 @@ function renderHoldings(next: AppSnapshot): string {
   const quoteMap = new Map(next.quotes.map((quote) => [quote.code, quote]));
   const riskMap = new Map(next.risk.holdings.map((item) => [item.securityCode, item]));
   const rows = next.settings.holdings
+    .filter((holding) => isHoldingVisible(holding))
     .map((holding) =>
       renderHoldingRow(
         holding,
