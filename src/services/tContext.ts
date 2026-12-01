@@ -59,14 +59,28 @@ export class TContextService {
     return task;
   }
   private async json(url: string): Promise<unknown> {
-    const response = await fetchWithTimeout(
-      this.fetcher,
-      url,
-      { headers: { Referer: "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0" } },
-      8000
-    );
-    if (!response.ok) throw new Error("行业数据请求失败");
-    return response.json();
+    const candidates = [url];
+    const parsed = new URL(url);
+    if (parsed.hostname === "push2.eastmoney.com") {
+      parsed.hostname = "82.push2.eastmoney.com";
+      candidates.push(parsed.toString());
+    }
+    let failure: unknown;
+    for (const candidate of candidates) {
+      try {
+        const response = await fetchWithTimeout(
+          this.fetcher,
+          candidate,
+          { headers: { Referer: "https://quote.eastmoney.com/", "User-Agent": "Mozilla/5.0" } },
+          8000
+        );
+        if (!response.ok) throw new Error("行业数据请求失败");
+        return await response.json();
+      } catch (error) {
+        failure = error;
+      }
+    }
+    throw failure;
   }
   private async industries(now: Date): Promise<{ code: string; name: string }[]> {
     if (this.catalog && +now - this.catalog.at < 86400000) return this.catalog.value;

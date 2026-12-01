@@ -28,6 +28,14 @@ it("rejects missing morning history, large gaps, stale days and malformed timest
   assert.equal(dayStats(series, new Date(+now + 240000)), null);
   assert.equal(dayStats(series, new Date("2026-11-26T10:00:00+08:00")), null);
 });
+it("accepts fresh fallback data carrying a primary-source warning but rejects stale fallback data", () => {
+  const series = { ...daySeries(now), source: "tencent" as const, error: "eastmoney:fetch failed" };
+  assert.ok(dayStats(series, now));
+  assert.equal(dayStats({ ...series, stale: true }, now), null);
+  assert.equal(dayStats(series, new Date(+now + 240000)), null);
+  const context = { ...neutralContext(now), benchmark: series };
+  assert.equal(assessTContext(context, now, 100).ready, true);
+});
 it("suppresses buying when market and industry fall together, and selling when both strengthen", () => {
   const falling = neutralContext(now);
   falling.benchmark = daySeries(now, -1);

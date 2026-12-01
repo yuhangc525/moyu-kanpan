@@ -17,6 +17,26 @@ const h = toUserSettings(
 ).holdings[0]!;
 h.tSettings = { ...DEFAULT_T_SETTINGS, mode: "shadow" };
 const security = { code: "002407", market: "SZ" as const, name: "测试", alias: "" };
+it("retries the industry directory on another Eastmoney node after a connection failure", async () => {
+  const requests: string[] = [];
+  const fetcher = (async (input: unknown) => {
+    const url = new URL(String(input));
+    requests.push(url.hostname);
+    if (url.hostname === "push2.eastmoney.com") throw new TypeError("fetch failed");
+    const payload = url.pathname.includes("clist")
+      ? { data: { total: 1, diff: [{ f12: "BK1206", f14: "基础化工" }] } }
+      : url.pathname.includes("CompanySurvey")
+        ? { jbzl: [{ SECURITY_CODE: "002407", EM2016: "基础化工" }] }
+        : { data: { trends: ["2026-11-25 10:00,100,100,100,100,10,100000,100"] } };
+    return new Response(JSON.stringify(payload));
+  }) as typeof fetch;
+  const service = new TContextService(async () => daySeries(now), fetcher);
+  const result = await service.refresh(h, security, emptyMarketOverview(), now);
+  assert.ok(requests.includes("82.push2.eastmoney.com"));
+  assert.equal(result.industryName, "基础化工");
+  assert.equal(result.industry?.items.length, 1);
+  assert.deepEqual(result.errors, []);
+});
 it("paginates the industry directory, matches verified hierarchy and coalesces duplicate requests", async () => {
   const requests: string[] = [];
   let loads = 0;

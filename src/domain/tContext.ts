@@ -34,8 +34,7 @@ export function dayStats(series: MarketSeries<IntradayPoint> | null, now: Date):
     !series.updatedAt ||
     !Number.isFinite(Date.parse(series.updatedAt)) ||
     Math.abs(+now - Date.parse(series.updatedAt)) > 180000 ||
-    series.stale ||
-    series.error
+    series.stale
   )
     return null;
   const minute = Math.floor(+now / 60000),
@@ -49,7 +48,6 @@ function calculateDayStats(series: MarketSeries<IntradayPoint> | null, now: Date
   if (
     !series ||
     series.stale ||
-    series.error ||
     !series.updatedAt ||
     !Number.isFinite(Date.parse(series.updatedAt)) ||
     Math.abs(+now - Date.parse(series.updatedAt)) > 180000
