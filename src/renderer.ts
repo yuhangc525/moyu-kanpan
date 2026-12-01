@@ -1235,13 +1235,15 @@ function renderQuoteList(codes: string[], next: AppSnapshot): string {
     .map((code) => {
       const html = renderQuote(code, quoteMap.get(code), next.settings);
       if (resolveActiveTab(next.settings).type !== "watchlist") return html;
+      const isHolding = next.settings.holdings.some((item) => item.securityCode === code);
+      const isWatchlist = next.settings.watchlist.some((item) => item.securityCode === code);
+      // “全部”分组会把仅存在于持仓中的股票合并进来；这类股票仍应支持
+      // 持仓排序，否则会出现行情行没有拖动手柄的问题。
       const kind =
-        selectedWatchlistGroup === HOLDINGS_WATCHLIST_GROUP_ID ? "holdings" : "watchlist";
-      if (
-        kind === "watchlist" &&
-        !next.settings.watchlist.some((item) => item.securityCode === code)
-      )
-        return html;
+        selectedWatchlistGroup === HOLDINGS_WATCHLIST_GROUP_ID || (!isWatchlist && isHolding)
+          ? "holdings"
+          : "watchlist";
+      if (!isWatchlist && !isHolding) return html;
       return html
         .replace("<article ", `<article data-sort-code="${code}" data-sort-kind="${kind}" `)
         .replace('<div class="quote-name">', `<div class="quote-name">${dragHandle(kind, code)}`);
