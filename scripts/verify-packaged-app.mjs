@@ -30,6 +30,9 @@ for (const required of [
   "dist-electron/electron/main.js",
   "dist-electron/electron/preload.cjs",
   "config/defaults.json",
+  "node_modules/iconv-lite/lib/index.js",
+  "node_modules/safer-buffer/safer.js",
+  "node_modules/dotenv/lib/main.js",
   "resources/icons/app-256.png",
   "resources/icons/tray.png",
   "LICENSE"
@@ -38,6 +41,29 @@ for (const required of [
     throw new Error("Packaged ASAR is missing " + required);
   }
 }
+
+// Execute imports inside the packaged Electron runtime, resolving from app.asar.
+// A file listing alone cannot detect missing transitive runtime dependencies.
+const runtimeCheck = `
+  const { createRequire } = require('node:module');
+  const load = createRequire(${JSON.stringify(path.join(asarPath, "package.json"))});
+  const iconv = load('iconv-lite');
+  const original = '行情依赖检查';
+  if (iconv.decode(iconv.encode(original, 'gb18030'), 'gb18030') !== original)
+    throw new Error('Packaged encoding roundtrip failed');
+  load('dotenv');
+  console.log('Packaged runtime dependencies verified');
+`;
+const runtimeResult = await execFileAsync(
+  path.join(releaseDir, "win-unpacked", "摸鱼看盘.exe"),
+  ["-e", runtimeCheck],
+  {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_PATH: "" },
+    windowsHide: true,
+    timeout: 30_000
+  }
+);
+console.log(runtimeResult.stdout.trim());
 
 // 负向断言：文档（docs/2026-07-11-final-pre-macos-release-audit.md:31/128）声称
 // 打包产物不含个人配置与 `.env`。此前只检查"必需文件存在"，这条声明从未被验证过。
