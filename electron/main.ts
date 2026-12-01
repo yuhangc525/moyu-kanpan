@@ -1,5 +1,5 @@
 import { TContextService } from "../src/services/tContext.js";
-import { TTradingEngine, type TSnapshot } from "../src/domain/tTrading.js";
+import { TTradingEngine, tSignalNotification, type TSnapshot } from "../src/domain/tTrading.js";
 import { fetchResearchHistory } from "../src/providers/stockResearch.js";
 import { StockResearchService } from "../src/services/stockResearch.js";
 import { applyPortfolioAction, restoreWatchlistItem } from "../src/domain/portfolioActions.js";
@@ -1053,13 +1053,11 @@ function refreshTTrading(now: Date): void {
         !quotesLastAttemptFailed && !latestRisk.paused,
         tContexts?.get(h)
       );
-      for (const signal of signals)
-        if (signal.mode === "active" && h.tSettings?.desktop && Notification.isSupported())
-          new Notification({
-            title: `${h.securityCode} 做 T ${signal.side === "buy" ? "买入" : "卖出"}机会`,
-            body: `参考 ${signal.price}，数量上限 ${signal.quantity} 股。${signal.reason}；60秒失效，请核对后登记实际成交。`,
-            silent: !h.tSettings.sound
-          }).show();
+      for (const signal of signals) {
+        const notification =
+          h.tSettings && tSignalNotification(h.securityCode, h.tSettings, signal);
+        if (notification && Notification.isSupported()) new Notification(notification).show();
+      }
     } catch {
       delete tTrading.states[h.securityCode];
     }

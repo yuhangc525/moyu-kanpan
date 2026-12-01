@@ -5,6 +5,8 @@ import {
   TTradingEngine as BaseTTradingEngine,
   DEFAULT_T_SETTINGS,
   normalizeTSettings,
+  tSignalNotification,
+  type TSignal,
   tActualRounds,
   type TSettings
 } from "./tTrading.js";
@@ -24,6 +26,37 @@ class TTradingEngine extends BaseTTradingEngine {
   }
 }
 const start = new Date("2026-11-25T10:00:00+08:00");
+it("notifies simulated signals explicitly and honors desktop, sound and mode settings", () => {
+  const signal: TSignal = {
+    id: "test",
+    roundId: "test",
+    at: start.toISOString(),
+    expiresAt: new Date(+start + 60000).toISOString(),
+    side: "buy",
+    quantity: 100,
+    price: 20,
+    limit: 20.02,
+    reason: "满足条件",
+    kind: "open",
+    mode: "shadow"
+  };
+  const settings = { ...DEFAULT_T_SETTINGS, mode: "shadow" as const };
+  const simulated = tSignalNotification("000001", settings, signal)!;
+  assert.match(simulated.title, /模拟做 T/);
+  assert.match(simulated.body, /不下单、不修改真实持仓/);
+  assert.equal(simulated.silent, true);
+  assert.equal(tSignalNotification("000001", { ...settings, desktop: false }, signal), null);
+  assert.equal(tSignalNotification("000001", { ...settings, mode: "off" }, signal), null);
+  assert.equal(tSignalNotification("000001", { ...settings, mode: "active" }, signal), null);
+  const active = tSignalNotification(
+    "000001",
+    { ...settings, mode: "active", sound: true },
+    { ...signal, mode: "active" }
+  )!;
+  assert.doesNotMatch(active.title, /模拟/);
+  assert.match(active.body, /登记实际成交/);
+  assert.equal(active.silent, false);
+});
 function holding(mode: TSettings["mode"] = "shadow") {
   const s = toUserSettings(
     loadAppConfigFromObject(

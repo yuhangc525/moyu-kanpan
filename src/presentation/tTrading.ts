@@ -25,7 +25,8 @@ export function renderTSettings(
  ])}
  ${input("quantity", "单次数量（100股倍数）")}${input("maxQuantity", "做 T 数量上限（股）")}${input("maxCash", "临时加仓资金上限（元）")}${input("minNetPercent", "最小扣费净价差 %")}${input("maxLoss", "单日 / 单轮亏损上限（元）")}${input("maxRounds", "单日完成轮次上限")}${input("cooldownMinutes", "新一轮提醒间隔（分钟）")}
  </div><details><summary>触发条件与费用假设</summary><p>先检查全天个股、大盘与所属行业走势；全天成交量额有效时计算 VWAP，否则标记分时均价。近5分钟只用于最后的偏离和回稳触发。至少采样2分钟；14:30后不新开，14:45后提示处理未完成仓位。费用为示例，须按账户调整。</p><div class="holding-edit-fields">${input("industryCode", "行业板块代码（可留空自动识别，例如 BKxxxx）")}${input("deviationPercent", "偏离采样均价 %")}${input("reversalPercent", "回稳 / 回落幅度 %")}${input("commissionRate", "佣金比例（0.0003=万三）")}${input("minimumFee", "最低佣金（元）")}${input("sellTaxRate", "卖出税费比例")}${input("transferRate", "双向附加费比例")}</div></details>
- <label><input type="checkbox" data-t-field="desktop" ${s.desktop ? "checked" : ""}>桌面通知（正式模式）</label><label><input type="checkbox" data-t-field="sound" ${s.sound ? "checked" : ""}>通知声音（系统可能静音）</label>
+ <label><input type="checkbox" data-t-field="desktop" ${s.desktop ? "checked" : ""}>桌面通知（模拟和正式模式，模拟会明确标注）</label><label><input type="checkbox" data-t-field="sound" ${s.sound ? "checked" : ""}>通知声音（系统可能静音）</label>
+ <p>开启不代表立即产生信号：须先确认持仓，具备交易时段的新鲜行情及完整的个股、大盘、行业走势，再满足偏离、回稳和扣费价差条件。数据缺失时暂停新开，请查看下方状态；模拟信号只做模拟记录，不下单。</p>
  ${state?.contextSummary ? `<p>背景分析：${escapeHtml(state.contextSummary)}</p>` : ""}
  <p>状态：${escapeHtml(state?.status ?? "未启用")}。数量上限在本页设置，还受可卖底仓限制；旧校准页的预留上限不再用于新策略。</p>
  ${state ? `<p>今日模拟完成 ${state.simulatedRounds} 轮 · 扣费收益 ${state.simulatedPnl.toFixed(2)} 元${state.simulation ? " · 有未完成模拟仓位（切换模式不清除）" : ""}</p>` : ""}

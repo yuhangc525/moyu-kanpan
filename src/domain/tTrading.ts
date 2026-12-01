@@ -108,6 +108,16 @@ export interface TSimulation {
   fee: number;
   at: string;
 }
+
+export function tSignalNotification(code: string, settings: TSettings, signal: TSignal) {
+  if (!settings.desktop || settings.mode === "off" || signal.mode !== settings.mode) return null;
+  const simulated = signal.mode === "shadow";
+  return {
+    title: `${code} ${simulated ? "模拟做 T" : "做 T"} ${signal.side === "buy" ? "买入" : "卖出"}机会`,
+    body: `参考 ${signal.price}，数量上限 ${signal.quantity} 股。${signal.reason}；60秒失效。${simulated ? "仅模拟观察，不下单、不修改真实持仓。" : "请核对后登记实际成交。"}`,
+    silent: !settings.sound
+  };
+}
 export interface TState {
   contextSummary?: string;
   day: string;
