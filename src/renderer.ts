@@ -1397,6 +1397,19 @@ function chartModeButton(mode: "intraday" | "daily" | "boll", label: string): st
   return `<button class="${marketChartMode === mode ? "active" : ""}" data-action="chart-mode" data-mode="${mode}">${label}</button>`;
 }
 
+function currentIntradayReferences() {
+  if (!marketDetail) return [];
+  return intradayReferences(
+    marketDetail,
+    snapshot.settings.holdings.find((item) => item.securityCode === marketDetail?.instrument.code),
+    snapshot.quotes.find(
+      (item) =>
+        item.code === marketDetail?.instrument.code &&
+        item.market === marketDetail.instrument.market
+    )
+  );
+}
+
 function renderIntradayChart(series: MarketSeries<IntradayPoint>, compact: boolean): string {
   const items = series.items.filter((item) => Number.isFinite(item.price));
   if (items.length === 0) return `<div class="chart-empty">暂无分时数据</div>`;
@@ -1408,20 +1421,7 @@ function renderIntradayChart(series: MarketSeries<IntradayPoint>, compact: boole
   const averages = items.flatMap((item) => (item.average == null ? [] : [item.average]));
   const low = Math.min(...prices, ...averages);
   const high = Math.max(...prices, ...averages);
-  const references =
-    !compact && marketDetail
-      ? intradayReferences(
-          marketDetail,
-          snapshot.settings.holdings.find(
-            (item) => item.securityCode === marketDetail?.instrument.code
-          ),
-          snapshot.quotes.find(
-            (item) =>
-              item.code === marketDetail?.instrument.code &&
-              item.market === marketDetail.instrument.market
-          )
-        )
-      : [];
+  const references = compact ? [] : currentIntradayReferences();
   const { min, max, visible } = intradayReferenceRange(low, high, references);
   const chartHeight = height - top - bottom;
   const x = (index: number) =>
@@ -1623,6 +1623,11 @@ function updateChartHover(chart: SVGSVGElement, clientX: number, clientY: number
     rows = [
       { label: "时间", value: formatTime(item.time) },
       { label: "现价", value: formatNumber(item.price) },
+      ...currentIntradayReferences().map((reference) => ({
+        label: reference.label,
+        value: formatNumber(reference.value),
+        direction: `reference-${reference.kind}`
+      })),
       { label: "涨跌额", value: formatSignedPrice(change.amount), direction },
       { label: "涨跌幅", value: formatPercent(change.percent), direction },
       { label: "均价", value: formatNumber(item.average) },

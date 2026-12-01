@@ -750,11 +750,24 @@ h1 {
 
 .detail-chart {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-height: 190px;
   padding: 5px 7px 2px;
   border-radius: 7px;
   background: rgb(255 255 255 / 0.035);
   overflow: hidden;
+}
+
+.detail-chart > .market-chart {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
+}
+
+.detail-chart > .chart-reference-legend {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .chart-crosshair {
