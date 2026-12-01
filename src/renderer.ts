@@ -11,6 +11,7 @@ import {
 } from "./presentation/localLedger.js";
 import { applyLedgerOperation, type LedgerOperation } from "./domain/localLedger.js";
 import { isHoldingVisible } from "./domain/holdingVisibility.js";
+import { intradayReferences, intradayReferenceRange } from "./domain/intradayReferences.js";
 import { StockResearchPanel } from "./presentation/stockResearch.js";
 import {
   createHoldingEditDraft,
@@ -1407,9 +1408,21 @@ function renderIntradayChart(series: MarketSeries<IntradayPoint>, compact: boole
   const averages = items.flatMap((item) => (item.average == null ? [] : [item.average]));
   const low = Math.min(...prices, ...averages);
   const high = Math.max(...prices, ...averages);
-  const padding = Math.max((high - low) * 0.08, Math.abs(high) * 0.001, 0.01);
-  const min = low - padding;
-  const max = high + padding;
+  const references =
+    !compact && marketDetail
+      ? intradayReferences(
+          marketDetail,
+          snapshot.settings.holdings.find(
+            (item) => item.securityCode === marketDetail?.instrument.code
+          ),
+          snapshot.quotes.find(
+            (item) =>
+              item.code === marketDetail?.instrument.code &&
+              item.market === marketDetail.instrument.market
+          )
+        )
+      : [];
+  const { min, max, visible } = intradayReferenceRange(low, high, references);
   const chartHeight = height - top - bottom;
   const x = (index: number) =>
     items.length === 1 ? width / 2 : (index / (items.length - 1)) * width;
@@ -1430,11 +1443,13 @@ function renderIntradayChart(series: MarketSeries<IntradayPoint>, compact: boole
   return `
     <svg class="market-chart intraday-chart" ${hoverAttributes} viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-label="分时图">
       <line class="chart-grid" x1="0" x2="${width}" y1="${y((max + min) / 2)}" y2="${y((max + min) / 2)}" />
+      ${visible.map((item) => `<line class="chart-reference reference-${item.kind}" x1="0" x2="${width}" y1="${y(item.value)}" y2="${y(item.value)}"><title>${item.label} ${formatNumber(item.value)}</title></line>`).join("")}
       ${averagePoints ? `<polyline class="average-line" points="${averagePoints}" />` : ""}
       <polyline class="price-line" points="${pricePoints}" />
       ${compact ? "" : renderChartCrosshair(top, top + chartHeight, width)}
       ${compact ? "" : `<text class="chart-label" x="2" y="10">${formatNumber(max)}</text><text class="chart-label" x="2" y="${height - 3}">${firstTime}</text><text class="chart-label end" x="338" y="${height - 3}">${lastTime}</text>`}
     </svg>
+    ${references.length ? `<div class="chart-reference-legend">${references.map((item) => `<span class="reference-${item.kind}">${item.label} ${formatNumber(item.value)}${visible.includes(item) ? "" : "（超出图示范围）"}</span>`).join("")}</div>` : ""}
   `;
 }
 

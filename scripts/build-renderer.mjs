@@ -14,6 +14,8 @@ await compileTypeScript("src/domain/tContext.ts", "domain/tContext.js");
 await compileTypeScript("src/presentation/tTrading.ts", "presentation/tTrading.js");
 await compileTypeScript("src/presentation/localLedger.ts", "presentation/localLedger.js");
 await compileTypeScript("src/domain/localLedger.ts", "domain/localLedger.js");
+await compileTypeScript("src/domain/holdingVisibility.ts", "domain/holdingVisibility.js");
+await compileTypeScript("src/domain/intradayReferences.ts", "domain/intradayReferences.js");
 await compileTypeScript("src/domain/marketClock.ts", "domain/marketClock.js");
 await compileTypeScript("src/presentation/stockResearch.ts", "presentation/stockResearch.js");
 await compileTypeScript("src/domain/stockResearch.ts", "domain/stockResearch.js");
