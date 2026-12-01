@@ -617,9 +617,9 @@ h1 {
 }
 
 .chart-reference { stroke: currentColor; stroke-width: 1; stroke-dasharray: 5 4; }
-.reference-previous { color: #939ba7; }
-.reference-open { color: #63aaf5; }
-.reference-cost { color: #c48bf0; }
+.reference-previous { color: #d4d5d6; }
+.reference-open { color: #60a5fa; }
+.reference-cost { color: #a78bfa; }
 .chart-reference-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 11px; padding: 5px 0; }
 .chart-reference-legend span::before { content: ""; display: inline-block; width: 12px; border-top: 1px dashed currentColor; margin-right: 4px; vertical-align: middle; }
 .chart-grid {
