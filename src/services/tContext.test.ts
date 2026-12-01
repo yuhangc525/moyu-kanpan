@@ -17,6 +17,32 @@ const h = toUserSettings(
 ).holdings[0]!;
 h.tSettings = { ...DEFAULT_T_SETTINGS, mode: "shadow" };
 const security = { code: "002407", market: "SZ" as const, name: "测试", alias: "" };
+it("reports industry transport failures and empty responses instead of silently returning missing data", async () => {
+  for (const failure of ["socket", "empty"]) {
+    const fetcher = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("clist"))
+        return new Response(
+          JSON.stringify({ data: { total: 1, diff: [{ f12: "BK1206", f14: "基础化工" }] } })
+        );
+      if (url.includes("CompanySurvey"))
+        return new Response(
+          JSON.stringify({ jbzl: [{ SECURITY_CODE: "002407", EM2016: "基础化工" }] })
+        );
+      if (failure === "socket")
+        throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+      return new Response(JSON.stringify({ data: { trends: [] } }));
+    }) as typeof fetch;
+    const service = new TContextService(async () => daySeries(now), fetcher);
+    const result = await service.refresh(h, security, emptyMarketOverview(), now);
+    assert.equal(result.industry, null);
+    assert.match(
+      result.errors.join(""),
+      failure === "socket" ? /行业分时获取失败.*UND_ERR_SOCKET/ : /行业分时返回为空/
+    );
+    assert.ok(result.stock && result.benchmark);
+  }
+});
 it("retries the industry directory on another Eastmoney node after a connection failure", async () => {
   const requests: string[] = [];
   const fetcher = (async (input: unknown) => {
