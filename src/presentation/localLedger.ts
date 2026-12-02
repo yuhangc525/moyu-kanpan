@@ -186,7 +186,7 @@ export function renderLedgerPanel(
     <div class="holding-edit-fields"><label>费用口径<select data-ledger-field="feeMode" ${disabled}><option value="estimate" ${draft.values.feeMode !== "actual" ? "selected" : ""}>按示例费率估算</option><option value="actual" ${draft.values.feeMode === "actual" ? "selected" : ""}>实际费用</option></select></label>${input("fee", "实际总费用（仅实际口径生效）")}${input("commission", "佣金费率 %")}${input("minimum", "最低佣金（元）")}${input("sellTax", "卖出税率 %")}${input("transfer", "双向附加费率 %")}<label>成交时间（今天）<input data-ledger-field="time" type="datetime-local" step="1" value="${escapeAttr(draft.values.time ?? "")}" ${disabled}></label></div></details>`
         : ""
     }
-    ${calibrating ? `<p>核对后点击「保存校准」即可生效。保留历史，不计作收益；当天盈亏标记为已校准。冻结数量需手动核对。</p>` : `<p>仅登记实际成交；行情价已预填时，请核对实际价格。当天买入按 T+1 解锁。</p>`}
+    ${calibrating ? `<p>核对后点击「保存校准」即可生效。今日收益持续显示：首次确认按当日买入数量及持仓均价估算，历史持仓按昨收计价；后续校准按昨收调整数量并保留已登记买卖。校准估算可能缺少此前成交，请核对当日买入数量和含费成本。冻结数量需手动核对。</p>` : `<p>仅登记实际成交；行情价已预填时，请核对实际价格。当天买入按 T+1 解锁。</p>`}
     <div class="holding-edit-actions"><button type="submit" ${disabled}>${busy ? "保存中…" : calibrating ? "保存校准" : "确认" + side + "登记"}</button><button type="button" data-action="ledger-close" ${disabled}>取消</button></div>
     <div role="status">${escapeHtml(message)}</div>
   </form>`;

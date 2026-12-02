@@ -358,11 +358,13 @@ export function ledgerPerformance(
     todayCash = 0;
   let checkpointToday = false,
     startedBeforeToday = false,
+    adjustmentNeedsClose = false,
     estimated = false;
   for (const e of ledger.events) {
     if (Date.parse(e.at) > now.getTime()) continue;
     const day = shanghaiDateKey(new Date(e.at));
     if (e.kind === "calibration") {
+      const previousQuantity = q;
       const delta = e.quantity * e.costPrice - q * cost;
       net += delta;
       // Keep accumulated realized gains unchanged; adjust capital baseline by inventory/cost delta.
@@ -372,7 +374,21 @@ export function ledgerPerformance(
       if (day < today) {
         opening = q;
         startedBeforeToday = true;
-      } else checkpointToday = true;
+      } else if (e === ledger.events[0]) {
+        // Infer opening inventory from the explicitly supplied same-day purchases.
+        // The average cost is only an estimate for mixed old/new inventory.
+        opening = e.quantity - e.boughtToday;
+        startedBeforeToday = true;
+        todayCash -= e.boughtToday * e.costPrice;
+        checkpointToday = opening > 0;
+        estimated ||= e.boughtToday > 0;
+      } else {
+        // Inventory corrections are capital flows valued at yesterday's close,
+        // never sale proceeds. Preserve cash flows from already recorded trades.
+        todayCash -= (e.quantity - previousQuantity) * (previousClose ?? 0);
+        adjustmentNeedsClose ||= e.quantity !== previousQuantity;
+        checkpointToday = true;
+      }
     } else if (!e.voided) {
       const value = e.quantity * e.price;
       if (e.side === "buy") {
@@ -392,18 +408,19 @@ export function ledgerPerformance(
   }
   const validPrice = price !== null && Number.isFinite(price) && price > 0;
   const value = q === 0 ? 0 : validPrice ? q * price! : null;
-  const dailyStatus = checkpointToday
-    ? "calibrated"
-    : !startedBeforeToday ||
-        (opening !== 0 &&
-          !(previousClose !== null && Number.isFinite(previousClose) && previousClose > 0)) ||
-        value === null
+  const dailyStatus =
+    !startedBeforeToday ||
+    ((opening !== 0 || adjustmentNeedsClose) &&
+      !(previousClose !== null && Number.isFinite(previousClose) && previousClose > 0)) ||
+    value === null
       ? "missing"
-      : "complete";
+      : checkpointToday
+        ? "calibrated"
+        : "complete";
   const totalPnl = value === null ? null : value - net;
   return {
     dailyPnl:
-      dailyStatus === "complete" ? value! + todayCash - opening * (previousClose ?? 0) : null,
+      dailyStatus !== "missing" ? value! + todayCash - opening * (previousClose ?? 0) : null,
     totalPnl,
     totalPnlPercent: totalPnl !== null && invested > 0 ? (totalPnl / invested) * 100 : null,
     realized,

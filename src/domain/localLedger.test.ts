@@ -313,10 +313,10 @@ it("retains realized PnL after liquidation even without a current price", () => 
   assert.equal(p.breakEven, null);
 });
 
-it("marks incomplete opening data and calibration day, resumes after next day", () => {
+it("shows calibration estimates and requires opening market data", () => {
   const h = holding();
   assert.equal(ledgerPerformance(h, 20, 20, monday)?.dailyStatus, "calibrated");
-  assert.equal(ledgerPerformance(h, 20, 20, monday)?.dailyPnl, null);
+  assert.equal(ledgerPerformance(h, 20, 20, monday)?.dailyPnl, 0);
   assert.equal(ledgerPerformance(h, 20, null, tuesday)?.dailyStatus, "missing");
   assert.equal(ledgerPerformance(h, 20, 20, tuesday)?.dailyPnl, 0);
   const calibrated = applyLedgerOperation(
@@ -324,7 +324,7 @@ it("marks incomplete opening data and calibration day, resumes after next day", 
     { ...calibration, quantity: 6000, available: 6000 },
     tuesday
   );
-  assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.dailyPnl, null);
+  assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.dailyPnl, 0);
   assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.realized, 0);
   assert.equal(ledgerPerformance(calibrated, 20, 20, tuesday)?.totalPnl, 0);
   assert.equal(
@@ -408,4 +408,161 @@ it("supports direct fixed-side tickets, actual fee entry and collapses exception
   assert.match(details, /已实现盈亏/);
   assert.match(details, /错误/);
   assert.equal(estimateTradeFee("sell", 1000, 20, 0.0003, 5, 0.0005, 0.00001), 16.2);
+});
+
+it("estimates today's initial purchase from cost without requiring previous close", () => {
+  let h = applyLedgerOperation(
+    settings().holdings[0]!,
+    {
+      ...calibration,
+      quantity: 300,
+      costPrice: 13.324,
+      available: 0,
+      boughtToday: 300,
+      frozen: 0
+    },
+    monday
+  );
+  const p = ledgerPerformance(h, 14.07, null, monday)!;
+  assert.equal(p.dailyStatus, "complete");
+  assert.ok(Math.abs(p.dailyPnl! - 223.8) < 0.000001);
+  assert.equal(p.feeEstimated, true);
+  assert.equal(ledgerPerformance(h, null, null, monday)?.dailyStatus, "missing");
+  h = applyLedgerOperation(
+    h,
+    {
+      type: "trade",
+      side: "buy",
+      quantity: 100,
+      price: 14,
+      fee: 5
+    },
+    monday
+  );
+  assert.ok(Math.abs(ledgerPerformance(h, 14.07, null, monday)!.dailyPnl! - 225.8) < 0.000001);
+  assert.equal(ledgerPerformance(h, 14.07, 14, tuesday)?.dailyPnl, 28);
+  const recalibrated = applyLedgerOperation(
+    h,
+    {
+      ...calibration,
+      quantity: 400,
+      costPrice: 13.5,
+      available: 0,
+      boughtToday: 400
+    },
+    monday
+  );
+  assert.equal(ledgerPerformance(recalibrated, 14.07, 14, monday)?.dailyStatus, "calibrated");
+});
+
+it("calculates purchases after initializing an empty position today", () => {
+  let h = applyLedgerOperation(
+    settings().holdings[0]!,
+    {
+      ...calibration,
+      quantity: 0,
+      available: 0,
+      boughtToday: 0
+    },
+    monday
+  );
+  h = applyLedgerOperation(
+    h,
+    {
+      type: "trade",
+      side: "buy",
+      quantity: 100,
+      price: 10,
+      fee: 5
+    },
+    monday
+  );
+  assert.equal(ledgerPerformance(h, 11, null, monday)?.dailyPnl, 95);
+});
+
+it("keeps mixed initial holdings, sales, calibration and portfolio daily totals numeric", () => {
+  let h = applyLedgerOperation(
+    settings().holdings[0]!,
+    {
+      ...calibration,
+      quantity: 300,
+      costPrice: 10,
+      available: 200,
+      boughtToday: 100
+    },
+    monday
+  );
+  assert.equal(ledgerPerformance(h, 12, 11, monday)?.dailyPnl, 400);
+  h = applyLedgerOperation(
+    h,
+    {
+      type: "trade",
+      side: "sell",
+      quantity: 100,
+      price: 12.5,
+      fee: 5
+    },
+    monday
+  );
+  assert.equal(ledgerPerformance(h, 12, 11, monday)?.dailyPnl, 445);
+  h = applyLedgerOperation(
+    h,
+    {
+      ...calibration,
+      quantity: 250,
+      costPrice: 8,
+      available: 150,
+      boughtToday: 100
+    },
+    monday
+  );
+  const p = ledgerPerformance(h, 12, 11, monday)!;
+  assert.equal(p.dailyPnl, 495);
+  assert.equal(p.dailyStatus, "calibrated");
+  const s = settings();
+  s.holdings[0] = h;
+  const snapshot = calculateRiskSnapshot({
+    settings: s,
+    quotes: [
+      {
+        code: "002407",
+        price: 12,
+        previousClose: 11,
+        quality: { state: "fresh", reasons: [] },
+        updatedAt: monday.toISOString()
+      } as unknown as Quote
+    ],
+    feedHealthy: true,
+    now: monday
+  });
+  assert.equal(snapshot.holdings[0]?.dailyPnl, 495);
+  assert.equal(snapshot.portfolio.dailyPnl, 495);
+  assert.equal(ledgerPerformance(h, 12, null, monday)?.dailyPnl, null);
+});
+
+it("requires yesterday's close for inventory adjustments even with zero opening inventory", () => {
+  let h = applyLedgerOperation(
+    settings().holdings[0]!,
+    {
+      ...calibration,
+      quantity: 100,
+      costPrice: 10,
+      available: 0,
+      boughtToday: 100
+    },
+    monday
+  );
+  h = applyLedgerOperation(
+    h,
+    {
+      ...calibration,
+      quantity: 200,
+      costPrice: 10,
+      available: 0,
+      boughtToday: 200
+    },
+    monday
+  );
+  assert.equal(ledgerPerformance(h, 12, null, monday)?.dailyStatus, "missing");
+  assert.equal(ledgerPerformance(h, 12, 11, monday)?.dailyPnl, 300);
 });

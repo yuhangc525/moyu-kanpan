@@ -1156,7 +1156,7 @@ function renderHoldings(next: AppSnapshot): string {
         <span><small>持仓市值</small><strong>${formatMoney(portfolio.marketValue)}</strong></span>
         <span class="${numberDirection(portfolio.dailyPnl)}"><small>今日盈亏*${formatRLabel(portfolio.dailyPnlR)}</small><strong>${formatSignedMoney(portfolio.dailyPnl)}</strong></span>
         <span class="${numberDirection(portfolio.totalPnl)}"><small>累计盈亏${formatRLabel(portfolio.totalPnlR)}</small><strong>${formatSignedMoney(portfolio.totalPnl)} / ${formatPercent(totalPercent)}</strong></span>
-        ${next.settings.holdings.length ? '<p class="pnl-note">本地账本含已登记买卖及费用；首次确认或校准当天待补齐。未启用账本按现持仓估算。</p>' : ""}
+        ${next.settings.holdings.length ? '<p class="pnl-note">今日含已登记买卖及费用，清仓保留收益；校准按昨收调整数量，首次确认的当日买入按均价估算。未启用账本按现持仓估算，缺行情待补齐。</p>' : ""}
       </div>
       ${renderRiskStatus(next)}
       <div class="scroll-list holding-list">${!holdingDraft && holdingEditMessage ? `<div role="status" class="holding-edit-message">${escapeHtml(holdingEditMessage)}</div>` : ""}${rows}</div>
@@ -1198,12 +1198,7 @@ function renderHoldingRow(
   const profitPercent = risk?.totalPnlPercent ?? null;
   const dailyDirection = quoteDirection(quote);
   const available = holdingAvailability(holding);
-  const dailyLabel =
-    risk?.pnlStatus === "calibrated"
-      ? "已校准"
-      : risk?.pnlStatus === "missing"
-        ? "待补齐"
-        : formatSignedMoney(risk?.dailyPnl);
+  const dailyLabel = risk?.pnlStatus === "missing" ? "待补齐" : formatSignedMoney(risk?.dailyPnl);
 
   return `
     <article data-stock-code="${holding.securityCode}" data-sort-code="${holding.securityCode}" data-sort-kind="holdings" class="quote-row holding-row ${dailyDirection}" ${marketDetailAttributes("stock", security?.market ?? quote?.market, holding.securityCode)}>
@@ -1214,7 +1209,7 @@ function renderHoldingRow(
       </div>
       <div class="holding-metrics">
         <span><small>现价</small><strong>${formatNumber(price)}</strong></span>
-        <span class="${numberDirection(risk?.dailyPnl)}"><small>今日${risk?.feeEstimated ? " · 估算" : ""}</small><strong>${dailyLabel}</strong></span>
+        <span class="${numberDirection(risk?.dailyPnl)}" title="${risk?.pnlStatus === "calibrated" ? "校准估算：首次确认可能缺少此前成交；数量调整按昨收计价。完整登记实际买卖可提高准确性。" : risk?.pnlStatus === "missing" ? "缺少现价或日初持仓所需的昨收行情" : "包含已登记买卖及费用"}"><small>今日${risk?.pnlStatus === "calibrated" ? " · 校准估算" : risk?.feeEstimated ? " · 估算" : ""}</small><strong>${dailyLabel}</strong></span>
         <span class="${numberDirection(profit)}"><small>累计${formatRLabel(risk?.totalPnlR)}</small><strong>${formatSignedMoney(profit)} / ${formatPercent(profitPercent)}</strong></span>
       </div>
       <div class="holding-footer">
