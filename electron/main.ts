@@ -1,4 +1,9 @@
 import { TContextService } from "../src/services/tContext.js";
+import {
+  updateChartAlerts,
+  triggeredChartAlerts,
+  type ChartPriceAlert
+} from "../src/domain/chartPriceAlerts.js";
 import { TTradingEngine, tSignalNotification, type TSnapshot } from "../src/domain/tTrading.js";
 import { fetchResearchHistory } from "../src/providers/stockResearch.js";
 import { StockResearchService } from "../src/services/stockResearch.js";
@@ -997,6 +1002,13 @@ async function refreshFastIndices(): Promise<void> {
 }
 
 const tTrading = new TTradingEngine();
+let chartPriceAlerts: ChartPriceAlert[] = [];
+function saveChartPriceAlerts(next: ChartPriceAlert[]): void {
+  const file = path.join(app.getPath("userData"), "chart-price-alerts.json");
+  fs.writeFileSync(file + ".tmp", JSON.stringify(next));
+  fs.renameSync(file + ".tmp", file);
+  chartPriceAlerts = next;
+}
 let tLoaded = false;
 let tContexts: TContextService | undefined;
 let tContextsBusy = false;
@@ -1101,6 +1113,35 @@ async function refreshRisk(now: Date): Promise<void> {
     recentEvents: alertEngine.recentEvents()
   };
   if (evaluation.events.length > 0) deliverAlertEvents(evaluation.events);
+  if (!latestRisk.paused && !stalled && isAShareTradingSession(now)) {
+    const triggered = triggeredChartAlerts(chartPriceAlerts, latestQuotes, now);
+    if (triggered.length) {
+      // Persist disarming before delivery so restarts never repeat a one-shot notification.
+      try {
+        saveChartPriceAlerts(
+          chartPriceAlerts.map((rule) =>
+            triggered.includes(rule)
+              ? { ...rule, enabled: false, triggeredAt: now.toISOString() }
+              : rule
+          )
+        );
+        for (const rule of triggered) {
+          const name = config.securities.find((s) => s.code === rule.code)?.name ?? rule.code;
+          if (Notification.isSupported())
+            new Notification({
+              title: `${name}价格提醒`,
+              body: `${rule.direction === "above" ? "涨到" : "跌到"} ${rule.price.toFixed(3)} 元，现价 ${latestQuotes.find((q) => q.code === rule.code)?.price} 元。本次提醒已自动关闭。`,
+              silent: true
+            }).show();
+        }
+      } catch (error) {
+        latestErrors = upsertError(
+          latestErrors,
+          `price-alert:${error instanceof Error ? error.message : "提醒保存失败"}`
+        );
+      }
+    }
+  }
   if (
     evaluation.stateChanged &&
     (evaluation.events.length > 0 || now.getTime() - lastAlertStateSaveAt >= 30_000)
@@ -1475,6 +1516,7 @@ function snapshot(): AppSnapshot {
     market: latestMarket,
     risk: latestRisk,
     tTrading: tTrading.states,
+    priceAlerts: chartPriceAlerts,
     ai: aiStatusForRenderer(),
     errors: latestErrors,
     updatedAt: now.toISOString(),
@@ -1641,6 +1683,13 @@ function registerIpc(): void {
   handleTrusted("portfolio:action", async (_event, value: unknown) => {
     if (settingsSaveInProgress) throw new Error("设置正在保存，请稍后重试");
     const request = value as { action?: string; token?: string } | null;
+    if (request?.action === "chart-alert") {
+      const code = (value as { code?: string }).code;
+      if (!config.securities.some((s) => s.code === code)) throw new Error("股票不在当前列表中");
+      saveChartPriceAlerts(updateChartAlerts(chartPriceAlerts, value));
+      pushSnapshot();
+      return { settings: settingsForRenderer(config), priceAlerts: chartPriceAlerts };
+    }
     if (request?.action === "t-control") {
       const control = value as { code: string; command: string; id?: string };
       const holding = config.holdings.find((h) => h.securityCode === control.code);
@@ -2073,6 +2122,26 @@ if (hasSingleInstanceLock)
       findPersonalSeedPath()
     );
     config = await settingsStore.load();
+    try {
+      const saved = JSON.parse(
+        fs.readFileSync(path.join(app.getPath("userData"), "chart-price-alerts.json"), "utf8")
+      ) as ChartPriceAlert[];
+      if (!Array.isArray(saved) || saved.length > 100) throw new Error("提醒文件格式无效");
+      let restored: ChartPriceAlert[] = [];
+      for (const rule of saved) {
+        if (typeof rule.enabled !== "boolean") throw new Error("提醒状态无效");
+        restored = updateChartAlerts(restored, { ...rule, action: "chart-alert", command: "save" });
+        restored[restored.length - 1] = {
+          ...restored[restored.length - 1]!,
+          enabled: rule.enabled,
+          triggeredAt: typeof rule.triggeredAt === "string" ? rule.triggeredAt : undefined
+        };
+      }
+      chartPriceAlerts = restored;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        latestErrors = upsertError(latestErrors, "price-alert:提醒文件读取失败，未启用价格提醒");
+    }
     const settingsRecoveryMessage = settingsStore.consumeRecoveryMessage();
     if (settingsRecoveryMessage)
       latestErrors = upsertError(latestErrors, `settings:${settingsRecoveryMessage}`);

@@ -359,6 +359,7 @@ export interface RiskSnapshot {
   updatedAt: string;
 }
 export interface AppSnapshot {
+  priceAlerts?: import("./chartPriceAlerts.js").ChartPriceAlert[];
   tTrading?: import("./tTrading.js").TSnapshot;
   quotes: Quote[];
   news: Array<NewsItem & { analysis?: NewsAnalysis }>;

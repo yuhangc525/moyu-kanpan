@@ -11,6 +11,7 @@ import {
 } from "./presentation/localLedger.js";
 import { applyLedgerOperation, type LedgerOperation } from "./domain/localLedger.js";
 import { isHoldingVisible } from "./domain/holdingVisibility.js";
+import type { ChartAlertAction } from "./domain/chartPriceAlerts.js";
 import { intradayReferences, intradayReferenceRange } from "./domain/intradayReferences.js";
 import { StockResearchPanel } from "./presentation/stockResearch.js";
 import {
@@ -728,7 +729,18 @@ const research = new StockResearchPanel({
   }
 });
 
+let chartAlertDraft: {
+  direction: "above" | "below";
+  price: number;
+  previousDirection?: "above" | "below";
+} | null = null;
+let chartAlertBusy = false;
+let chartAlertMessage = "";
 function render(next: AppSnapshot, force = false): void {
+  if (!force && chartAlertDraft) {
+    snapshot = next;
+    return;
+  }
   if (!force && holdingModal?.open) {
     snapshot = next;
     return;
@@ -1378,6 +1390,7 @@ function renderMarketDetail(): string {
         ${chartModeButton("intraday", "分时")}
         ${chartModeButton("daily", "日K")}
         ${chartModeButton("boll", "BOLL")}
+        ${marketChartMode === "intraday" && marketDetail.instrument.kind === "stock" ? '<button data-action="chart-alert-add">＋ 提醒</button>' : ""}
       </div>
       <section class="detail-chart">
         ${
@@ -1388,9 +1401,38 @@ function renderMarketDetail(): string {
         <div class="chart-tooltip" data-chart-tooltip hidden aria-hidden="true"></div>
       </section>
       ${renderMarketDetailStats(marketDetail)}
+      ${marketChartMode === "intraday" && marketDetail.instrument.kind === "stock" ? renderChartAlertControls() : ""}
       ${series.error ? `<div class="chart-warning">${escapeHtml(series.error)}</div>` : ""}
     </div>
   `;
+}
+
+function renderChartAlertControls(): string {
+  const rules = (snapshot.priceAlerts ?? []).filter(
+    (rule) => rule.code === marketDetail?.instrument.code
+  );
+  const disabled = chartAlertBusy ? "disabled" : "";
+  return `<div class="chart-alert-controls">${chartAlertDraft ? `<form class="chart-alert-editor"><label>条件<select name="direction" ${disabled}><option value="above" ${chartAlertDraft.direction === "above" ? "selected" : ""}>涨到</option><option value="below" ${chartAlertDraft.direction === "below" ? "selected" : ""}>跌到</option></select></label><label>价格<input name="price" aria-label="提醒价格（元）" type="number" min="0.001" max="10000000" step="0.001" value="${chartAlertDraft.price.toFixed(3)}" required ${disabled}></label><span>元</span><button type="submit" ${disabled}>${chartAlertBusy ? "保存中…" : "保存"}</button><button type="button" data-action="chart-alert-cancel" ${disabled}>取消</button></form><p>触发一次后关闭 · 桌面通知 · 持续有效至触发或删除</p>` : ""}
+    ${rules.map((rule) => `<div class="chart-alert-row"><span>${rule.direction === "above" ? "↑ 涨到" : "↓ 跌到"} ${formatNumber(rule.price)} 元${rule.enabled ? "" : rule.triggeredAt ? " · 已触发" : " · 已暂停"}</span><div><button data-action="chart-alert-edit" data-direction="${rule.direction}" ${disabled}>修改</button><button data-action="chart-alert-toggle" data-direction="${rule.direction}" ${disabled}>${rule.enabled ? "暂停" : "启用"}</button><button data-action="chart-alert-delete" data-direction="${rule.direction}" ${disabled}>删除</button></div></div>`).join("")}
+    <p role="status">${escapeHtml(chartAlertMessage || (rules.length ? "价格提醒仅依赖个股新鲜行情；全局暂停时暂停通知。" : "点击图上价位或「＋ 提醒」设置价格提醒"))}</p></div>`;
+}
+
+async function saveChartAlert(command: ChartAlertAction): Promise<void> {
+  if (chartAlertBusy || !window.floatingStock) return;
+  chartAlertBusy = true;
+  chartAlertMessage = "";
+  render(snapshot, true);
+  try {
+    const result = await window.floatingStock.portfolioAction(command);
+    snapshot = { ...snapshot, priceAlerts: result.priceAlerts ?? snapshot.priceAlerts };
+    chartAlertDraft = null;
+    chartAlertMessage = command.command === "delete" ? "提醒已删除" : "提醒已保存";
+  } catch (error) {
+    chartAlertMessage = error instanceof Error ? error.message : "保存失败";
+  } finally {
+    chartAlertBusy = false;
+    render(snapshot, true);
+  }
 }
 
 function chartModeButton(mode: "intraday" | "daily" | "boll", label: string): string {
@@ -1445,6 +1487,22 @@ function renderIntradayChart(series: MarketSeries<IntradayPoint>, compact: boole
       <line class="chart-grid" x1="0" x2="${width}" y1="${y((max + min) / 2)}" y2="${y((max + min) / 2)}" />
       ${visible.map((item) => `<line class="chart-reference reference-${item.kind}" x1="0" x2="${width}" y1="${y(item.value)}" y2="${y(item.value)}"><title>${item.label} ${formatNumber(item.value)}</title></line>`).join("")}
       ${averagePoints ? `<polyline class="average-line" points="${averagePoints}" />` : ""}
+      ${
+        compact
+          ? ""
+          : (snapshot.priceAlerts ?? [])
+              .filter(
+                (rule) =>
+                  rule.code === marketDetail?.instrument.code &&
+                  rule.price >= min &&
+                  rule.price <= max
+              )
+              .map(
+                (rule) =>
+                  `<g class="chart-price-alert ${rule.enabled ? "" : "paused"}" data-action="chart-alert-edit" data-direction="${rule.direction}"><line class="chart-alert-hit" x1="0" x2="${width}" y1="${y(rule.price)}" y2="${y(rule.price)}"/><line x1="0" x2="${width}" y1="${y(rule.price)}" y2="${y(rule.price)}"/><text x="338" y="${y(rule.price) - 3}" text-anchor="end">提醒 ${rule.direction === "above" ? "↑" : "↓"} ${formatNumber(rule.price)}</text></g>`
+              )
+              .join("")
+      }
       <polyline class="price-line" points="${pricePoints}" />
       ${compact ? "" : renderChartCrosshair(top, top + chartHeight, width)}
       ${compact ? "" : `<text class="chart-label" x="2" y="10">${formatNumber(max)}</text><text class="chart-label" x="2" y="${height - 3}">${firstTime}</text><text class="chart-label end" x="338" y="${height - 3}">${lastTime}</text>`}
@@ -1741,6 +1799,8 @@ async function openMarketDetail(
   marketDetailRequest = request;
   const requestId = ++marketDetailRequestId;
   if (!background) {
+    chartAlertDraft = null;
+    chartAlertMessage = "";
     marketDetail = null;
     marketDetailLoading = true;
     marketDetailError = null;
@@ -1774,6 +1834,8 @@ function scheduleMarketDetailRefresh(): void {
 }
 
 function closeMarketDetail(shouldRender = true): void {
+  chartAlertDraft = null;
+  chartAlertMessage = "";
   research.reset();
   marketDetailRequestId += 1;
   marketDetailRequest = null;
@@ -2210,6 +2272,20 @@ rootElement.addEventListener("keydown", (event) => {
   }
 });
 rootElement.addEventListener("submit", (event) => {
+  if ((event.target as HTMLElement).matches(".chart-alert-editor")) {
+    event.preventDefault();
+    if (!marketDetail || chartAlertBusy) return;
+    const fields = new FormData(event.target as HTMLFormElement);
+    void saveChartAlert({
+      action: "chart-alert",
+      command: "save",
+      code: marketDetail.instrument.code,
+      direction: fields.get("direction") as "above" | "below",
+      price: Number(fields.get("price")),
+      previousDirection: chartAlertDraft?.previousDirection
+    });
+    return;
+  }
   if ((event.target as HTMLElement).matches(".t-settings")) {
     event.preventDefault();
     void (async () => {
@@ -2318,6 +2394,60 @@ rootElement.addEventListener("pointermove", handleChartPointerMove);
 rootElement.addEventListener("pointerleave", hideChartHover);
 
 async function handleRootClick(event: MouseEvent): Promise<void> {
+  const target = event.target as Element;
+  const chart = target.closest<SVGSVGElement>('svg[data-chart-kind="intraday"]');
+  const action = target.closest<HTMLElement>("[data-action]");
+  if (
+    ((chart && !action) || action?.dataset.action?.startsWith("chart-alert-")) &&
+    marketDetail?.instrument.kind === "stock"
+  ) {
+    if (chartAlertBusy) return;
+    const code = marketDetail.instrument.code;
+    const direction = action?.dataset.direction as "above" | "below";
+    const rule = (snapshot.priceAlerts ?? []).find(
+      (rule) => rule.code === code && rule.direction === direction
+    );
+    const name = action?.dataset.action;
+    if (name === "chart-alert-cancel") chartAlertDraft = null;
+    else if (name === "chart-alert-toggle" || name === "chart-alert-delete") {
+      if (rule)
+        await saveChartAlert({
+          action: "chart-alert",
+          command: name === "chart-alert-toggle" ? "toggle" : "delete",
+          code,
+          direction,
+          enabled: !rule.enabled
+        });
+      return;
+    } else {
+      let price = rule?.price ?? marketDetail.intraday.items.at(-1)?.price ?? 1;
+      if (chart && !action) {
+        const rect = chart.getBoundingClientRect();
+        const localY = ((event.clientY - rect.top) / rect.height) * chart.viewBox.baseVal.height;
+        const min = Number(chart.dataset.chartMin),
+          max = Number(chart.dataset.chartMax);
+        const fraction = Math.max(
+          0,
+          Math.min(
+            1,
+            (localY - Number(chart.dataset.chartTop)) /
+              (Number(chart.dataset.chartBottom) - Number(chart.dataset.chartTop))
+          )
+        );
+        price = Math.max(0.001, max - fraction * (max - min));
+      }
+      chartAlertDraft = {
+        previousDirection: rule?.direction,
+        price,
+        direction:
+          rule?.direction ??
+          (price >= (marketDetail.intraday.items.at(-1)?.price ?? price) ? "above" : "below")
+      };
+    }
+    chartAlertMessage = "";
+    render(snapshot, true);
+    return;
+  }
   const control = (event.target as HTMLElement).closest<HTMLElement>("[data-action], [data-url]");
   if (!control || (control instanceof HTMLButtonElement && control.disabled)) return;
   if (control.dataset.action === "close-holding-modal") {
@@ -2545,6 +2675,8 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
     return;
   }
   if (control.dataset.action === "market-back") {
+    chartAlertDraft = null;
+    chartAlertMessage = "";
     closeMarketDetail();
     return;
   }
@@ -2557,6 +2689,8 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
     return;
   }
   if (control.dataset.action === "chart-mode") {
+    chartAlertDraft = null;
+    chartAlertMessage = "";
     const mode = control.dataset.mode;
     if (mode === "intraday" || mode === "daily" || mode === "boll") {
       marketChartMode = mode;

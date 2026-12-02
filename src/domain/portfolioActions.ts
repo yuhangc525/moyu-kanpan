@@ -5,6 +5,7 @@ import { applyLedgerOperation, ledgerFingerprint, type LedgerOperation } from ".
 import { membershipGroupIds, setMembershipGroups } from "./watchlistGroups.js";
 
 export type PortfolioAction =
+  | import("./chartPriceAlerts.js").ChartAlertAction
   | { action: "t-control"; code: string; command: "dismiss" | "end-simulation"; id?: string }
   | { action: "t-settings"; code: string; settings: TSettings }
   | { action: "ledger"; code: string; expected: string; operation: LedgerOperation }
@@ -13,6 +14,7 @@ export type PortfolioAction =
   | { action: "undo"; token: string };
 
 export interface PortfolioResult {
+  priceAlerts?: import("./chartPriceAlerts.js").ChartPriceAlert[];
   settings: UserSettings;
   undoToken?: string;
 }
