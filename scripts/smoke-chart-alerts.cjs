@@ -90,14 +90,33 @@ app
         `document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('click',{bubbles:true}))`
       );
       await new Promise((r) => setTimeout(r, 100));
+      if (chartBounds) await assertStableChart();
+    };
+    let chartBounds;
+    const bounds = () =>
+      run(
+        `(() => { const r=document.querySelector('svg[data-chart-kind="intraday"]').getBoundingClientRect(); return {top:r.top,bottom:r.bottom}; })()`
+      );
+    const assertStableChart = async () => {
+      const current = await bounds();
+      if (
+        Math.abs(current.top - chartBounds.top) > 1 ||
+        Math.abs(current.bottom - chartBounds.bottom) > 1
+      )
+        throw Error(
+          "Reminder interaction resized chart: " +
+            JSON.stringify({ before: chartBounds, after: current })
+        );
     };
     await win.loadFile(path.join(root, "dist/index.html"));
     await click('[data-stock-code="000001"]');
+    chartBounds = await bounds();
     await click('[data-action="chart-alert-add"]');
     await run(
       `document.querySelector('.chart-alert-editor input').value='10.100';document.querySelector('.chart-alert-editor').requestSubmit()`
     );
     await waitFor(".chart-alert-row");
+    await assertStableChart();
     if (snapshot.priceAlerts[0]?.price !== 10.1) throw Error("Save failed");
     await waitFor(".chart-price-alert");
     await click('[data-action="chart-alert-toggle"]');
@@ -109,6 +128,7 @@ app
       `document.querySelector('.chart-alert-editor input').value='10.150';document.querySelector('.chart-alert-editor').requestSubmit()`
     );
     await new Promise((r) => setTimeout(r, 100));
+    await assertStableChart();
     if (snapshot.priceAlerts[0]?.price !== 10.15) throw Error("Edit failed");
     await click('[data-action="chart-alert-delete"]');
     if (snapshot.priceAlerts.length) throw Error("Delete failed");
@@ -117,7 +137,24 @@ app
     );
     await waitFor(".chart-alert-editor");
     for (const width of [360, 700]) {
+      chartBounds = undefined;
       win.setSize(width, 720);
+      await new Promise((r) => setTimeout(r, 100));
+      await click('[data-action="chart-alert-cancel"]');
+      chartBounds = await bounds();
+      let selectedPrice;
+      for (let i = 0; i < 3; i++) {
+        await run(
+          `(() => {const chart=document.querySelector('svg[data-chart-kind="intraday"]');const rect=chart.getBoundingClientRect();chart.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.left+20,clientY:rect.top+rect.height/2}));})()`
+        );
+        await assertStableChart();
+        const value = await run(`document.querySelector('.chart-alert-editor input').value`);
+        if (selectedPrice !== undefined && value !== selectedPrice)
+          throw Error("Same chart position selected a different price");
+        selectedPrice = value;
+        await click('[data-action="chart-alert-cancel"]');
+      }
+      await click('[data-action="chart-alert-add"]');
       const fits = await run(
         `document.querySelector('.chart-alert-editor').scrollWidth<=document.querySelector('.chart-alert-controls').clientWidth`
       );
@@ -125,7 +162,7 @@ app
     }
     fs.writeFileSync(
       log,
-      "PASS: add, save, reminder line, edit, pause, enable, delete, chart pick, narrow/wide layout\n"
+      "PASS: add, save, reminder line, edit, pause, enable, delete, chart pick, narrow/wide layout; stable chart bounds and repeated price picking\n"
     );
     win.destroy();
     app.quit();
