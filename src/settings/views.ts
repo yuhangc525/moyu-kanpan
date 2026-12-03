@@ -27,11 +27,10 @@ export function displayNameForCode(securities: Security[], code: string): string
   return security?.alias || security?.name || code;
 }
 
-export type SettingsPage = "general" | "portfolio" | "quotes" | "news-ai" | "data" | "advanced";
+export type SettingsPage = "general" | "quotes" | "news-ai" | "data" | "advanced";
 
 const SETTINGS_PAGES: Array<{ id: SettingsPage; label: string }> = [
   { id: "general", label: "窗口与页面" },
-  { id: "portfolio", label: "持仓" },
   { id: "quotes", label: "自选与行情" },
   { id: "advanced", label: "高级设置" }
 ];
@@ -156,33 +155,6 @@ export function renderRiskGroupSetting(
   `;
 }
 
-/** 可加入持仓的证券（已持仓的不再出现）。 */
-export function renderAddHolding(
-  securities: UserSettings["securities"],
-  holdings: UserSettings["holdings"]
-): string {
-  const available = securities.filter(
-    (security) => !holdings.some((holding) => holding.securityCode === security.code)
-  );
-  if (available.length === 0) return "";
-
-  return `
-    <div class="add-row add-holding-row">
-      <select id="new-holding-code">
-        ${available
-          .map(
-            (security) =>
-              `<option value="${escapeAttr(security.code)}">${escapeHtml(security.alias || security.name || security.code)} · ${escapeHtml(security.code)}</option>`
-          )
-          .join("")}
-      </select>
-      <input id="new-holding-quantity" type="number" min="1" step="1" placeholder="数量" />
-      <input id="new-holding-cost" type="number" min="0.0001" step="0.001" placeholder="成本价" />
-      <button data-action="add-holding">加入持仓</button>
-    </div>
-  `;
-}
-
 export function renderTabSetting(settings: UserSettings, tab: TabConfig, index: number): string {
   const stockSelector =
     !tab.builtIn && tab.type === "stock-list"
@@ -237,10 +209,7 @@ export function renderHoldingSetting(
     <div class="holding-setting-block" data-holding-index="${index}">
       <div class="holding-setting-row">
         <span class="security-label"><strong>${escapeHtml(displayNameForCode(settings.securities, holding.securityCode))}</strong><small>${escapeHtml(holding.securityCode)}</small></span>
-        <label><span>数量</span><input ${holding.localLedger ? 'readonly title="请在持仓页校准"' : ""} data-setting="holding-quantity" type="number" min="1" step="1" value="${holding.quantity}" /></label>
-        <label><span>成本</span><input ${holding.localLedger ? 'readonly title="请在持仓页校准"' : ""} data-setting="holding-cost" type="number" min="0.0001" step="0.001" value="${holding.costPrice}" /></label>
         <label><span>风险组</span><select data-setting="holding-group"><option value="all">未分组</option>${settings.risk.groups.map((group) => option(group.id, group.name, holding.groupId)).join("")}</select></label>
-        <button data-action="delete-holding" class="danger compact-button" title="移出持仓">×</button>
       </div>
       <details class="holding-rule-details">
         <summary><span>警戒线与提醒</span><small>${configuredCount ? `${rules.enabled ? "已启用" : "已暂停"} · ${configuredCount} 条` : "未配置"}</small></summary>
@@ -273,9 +242,6 @@ export function renderHoldingSetting(
             ${holdingAlertInput("holding-total-profit", "累计盈利达到", rules.totalProfitAmount)}
             ${holdingAlertInput("holding-total-loss", "累计亏损达到", rules.totalLossAmount)}
           </div>
-        </div>
-        <div class="holding-alert-section">
-          <label class="holding-note"><span>备注 / 持有逻辑（仅展示）</span><input data-setting="holding-note" maxlength="120" value="${escapeAttr(holding.note)}" placeholder="本地展示，不参与规则解释" /></label>
         </div>
       </details>
     </div>

@@ -12,7 +12,6 @@ import {
   holdingRuleSummary,
   nullableNumber,
   option,
-  renderAddHolding,
   renderHoldingSetting,
   renderProfileLiveRegion,
   renderProfilePanel,
@@ -112,31 +111,6 @@ describe("settings view builders", () => {
     assert.match(renderWatchItem(item, 0, 1, 'a"b'), /value="a&quot;b"/);
   });
 
-  it("only offers securities that are not already held", () => {
-    const securities = [
-      { code: "600519", market: "SH" as const, name: "甲", alias: "" },
-      { code: "000001", market: "SZ" as const, name: "乙", alias: "乙别名" }
-    ];
-    const holdings = [
-      {
-        securityCode: "600519",
-        quantity: 1,
-        costPrice: 1,
-        groupId: "all",
-        note: "",
-        alertRules: EMPTY_RULES
-      }
-    ];
-    const html = renderAddHolding(securities, holdings);
-    assert.equal(html.includes("600519"), false);
-    assert.match(html, /乙别名/);
-    // 全部已持仓时整块不渲染
-    assert.equal(
-      renderAddHolding(securities, [...holdings, { ...holdings[0]!, securityCode: "000001" }]),
-      ""
-    );
-  });
-
   it("marks only the active settings page", () => {
     assert.equal(settingsPageClass("general", "general"), "settings-page-section is-active");
     assert.equal(settingsPageClass("data", "general"), "settings-page-section");
@@ -148,10 +122,10 @@ describe("settings view builders", () => {
     assert.equal((nav.match(/aria-selected="true"/g) ?? []).length, 1);
     assert.match(nav, /窗口与页面/);
     assert.match(nav, /高级设置/);
-    assert.equal((nav.match(/data-action="settings-page"/g) ?? []).length, 4);
+    assert.equal((nav.match(/data-action="settings-page"/g) ?? []).length, 3);
     assert.equal(settingsPageClass("news-ai", "advanced"), "settings-page-section is-active");
     assert.equal(settingsPageClass("data", "advanced"), "settings-page-section is-active");
-    assert.equal(settingsPageClass("portfolio", "advanced"), "settings-page-section");
+    assert.doesNotMatch(nav, /data-page="portfolio"/);
   });
 
   it("falls back from alias to name to code", () => {
@@ -205,6 +179,7 @@ describe("settings view builders", () => {
     };
 
     const empty = renderHoldingSetting(settings, holding, 0);
+    assert.doesNotMatch(empty, /holding-quantity|holding-cost|holding-note|delete-holding/);
     assert.match(empty, /未配置/);
     assert.match(empty, /未设置机械条件/);
     assert.match(empty, /data-action="clear-holding-rules"[^>]*disabled/);

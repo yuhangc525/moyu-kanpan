@@ -201,6 +201,15 @@ async function main() {
         }
       }
     ];
+    smokeSettings.risk.groups = [
+      {
+        id: "smoke-risk",
+        name: "示例风险组",
+        enabled: true,
+        profitThreshold: null,
+        lossThreshold: null
+      }
+    ];
     smokeSettings.tabs = [
       ...smokeSettings.tabs,
       {
@@ -316,7 +325,7 @@ async function main() {
     `;
     const focusNote = `
       (() => {
-        const input = document.querySelector('input[data-setting="holding-note"]');
+        const input = document.querySelector('input[data-setting="risk-group-name"]');
         input.value = 'abc';
         input.focus();
         input.setSelectionRange(1, 1);
@@ -326,7 +335,8 @@ async function main() {
 
     await evaluate(`
       (() => {
-        document.querySelector('button[data-action="settings-page"][data-page="portfolio"]').click();
+        document.querySelector('button[data-action="settings-page"][data-page="advanced"]').click();
+        document.querySelectorAll('details.advanced-details').forEach(details => { details.open = true; });
         return true;
       })()
     `);
@@ -336,6 +346,7 @@ async function main() {
       (() => {
         const details = document.querySelector('details.holding-rule-details');
         if (!details) return 'missing';
+        details.closest('section').querySelector('details.advanced-details').open = true;
         details.querySelector('summary').click();
         return details.open;
       })()
@@ -347,14 +358,14 @@ async function main() {
 
     if ((await evaluate(focusNote)) !== true) {
       check("隐藏窗口里输入框可获得焦点", () => {
-        throw new Error("无法聚焦持仓备注输入框，后续断言无意义");
+        throw new Error("无法聚焦风险组名称输入框，后续断言无意义");
       });
     }
 
     // 点"清空规则"：会 showMessage →（修复前）整页重渲染 → 面板收起 + 输入框失焦
     await evaluate(`
       (() => {
-        const input = document.querySelector('input[data-setting="holding-note"]');
+        const input = document.querySelector('input[data-setting="risk-group-name"]');
         input.value = 'abc';
         input.focus();
         input.setSelectionRange(1, 1);
@@ -366,7 +377,7 @@ async function main() {
     const afterMessage = await evaluate(readUiState);
     check("提示类操作保留焦点/光标/展开状态与提示本身（§4-6）", () => {
       if (!afterMessage.detailsOpen) throw new Error("展开的 details 被收起");
-      if (afterMessage.activeSetting !== "holding-note") {
+      if (afterMessage.activeSetting !== "risk-group-name") {
         throw new Error("焦点丢失，activeElement=" + afterMessage.activeSetting);
       }
       if (afterMessage.caret !== 1) throw new Error("光标位置丢失，caret=" + afterMessage.caret);
@@ -381,7 +392,7 @@ async function main() {
     // 输入框会被还原成空值，光标自然无处可放。
     await evaluate(`
       (() => {
-        const input = document.querySelector('input[data-setting="holding-note"]');
+        const input = document.querySelector('input[data-setting="risk-group-name"]');
         input.value = 'abc';
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.focus();
@@ -395,7 +406,7 @@ async function main() {
     await delay(250);
     const afterRerender = await evaluate(readUiState);
     check("必要整页重渲染后保留焦点与光标（§4-6）", () => {
-      if (afterRerender.activeSetting !== "holding-note") {
+      if (afterRerender.activeSetting !== "risk-group-name") {
         throw new Error("重渲染后焦点丢失，activeElement=" + afterRerender.activeSetting);
       }
       if (afterRerender.caret !== 1) {
@@ -443,7 +454,7 @@ async function main() {
 
     await evaluate(`
       (() => {
-        document.querySelector('button[data-action="settings-page"][data-page="data"]').click();
+        document.querySelector('button[data-action="settings-page"][data-page="advanced"]').click();
         return true;
       })()
     `);

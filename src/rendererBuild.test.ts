@@ -48,7 +48,8 @@ describe("settings renderer build contract", () => {
     }
     assert.match(views, /settings-page-section/);
     assert.match(entry, /handleHoldingRuleToggle/);
-    assert.match(entry, /当日有买卖时，今日盈亏仅供参考/);
+    assert.match(entry, /新增持仓、买卖登记、校准及备注请在悬浮窗持仓页操作/);
+    assert.doesNotMatch(entry, /data-action="add-holding"|data-action="delete-holding"/);
   });
 
   it("builds the lightweight Excel appearance as an independent renderer", async () => {

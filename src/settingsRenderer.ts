@@ -28,7 +28,6 @@ import {
   holdingRuleSummary,
   nullableNumber,
   option,
-  renderAddHolding,
   renderHoldingSetting,
   renderProfileLiveRegion,
   renderProfilePanel,
@@ -233,11 +232,11 @@ function render(): void {
         </div>
       </section>
 
-      <section class="panel ${settingsPageClass("portfolio", activeSettingsPage)}">
+      <section class="panel ${settingsPageClass("advanced", activeSettingsPage)}"><details class="advanced-details"><summary>个股高级提醒规则</summary>
         <div class="panel-heading">
           <div>
-            <h2>持仓</h2>
-            <p>交易后请同步数量和券商成本价；当日有买卖时，今日盈亏仅供参考。</p>
+            <h2>个股高级提醒规则</h2>
+            <p>新增持仓、买卖登记、校准及备注请在悬浮窗持仓页操作。此处仅维护风险组和高级提醒规则，修改后保存生效。</p>
           </div>
           <span>${holdingRuleSummary(settings)}</span>
         </div>
@@ -250,8 +249,7 @@ function render(): void {
               : '<div class="inline-empty">尚未配置持仓</div>'
           }
         </div>
-        ${renderAddHolding(settings.securities, settings.holdings)}
-      </section>
+      </details></section>
 
       <section class="panel ths-panel ${settingsPageClass("advanced", activeSettingsPage)}"><details class="advanced-details advanced-section-1"><summary>同花顺账本与自动同步</summary>${ths.render()}</details></section>
       <section class="panel risk-panel ${settingsPageClass("advanced", activeSettingsPage)}"><details class="advanced-details advanced-section-2"><summary>交易规则与提醒</summary>
@@ -310,7 +308,7 @@ function render(): void {
             )
             .join("")}
         </div>
-        <div class="watch-group-sync"><strong>持仓 <span>自动同步</span></strong><p>跟随持仓列表自动更新，当前 ${settings.holdings.length} 只。请在持仓页或“持仓与提醒”中维护。</p></div>
+        <div class="watch-group-sync"><strong>持仓 <span>自动同步</span></strong><p>跟随持仓列表自动更新，当前 ${settings.holdings.length} 只。请在悬浮窗持仓页维护。</p></div>
         <div class="add-row watch-group-add"><input id="new-watch-group" maxlength="16" placeholder="新分组名称"><button data-action="add-watch-group">新增分组</button></div>
       </section>
 
@@ -862,23 +860,6 @@ async function handleClick(event: Event): Promise<void> {
     );
     return;
   }
-  if (action === "delete-holding") {
-    const removed = settings.holdings.splice(holdingIndex, 1)[0];
-    if (removed)
-      offerDeletionUndo(() => {
-        if (!settings || settings.holdings.some((row) => row.securityCode === removed.securityCode))
-          return;
-        if (
-          removed.groupId !== "all" &&
-          !settings.risk.groups.some((group) => group.id === removed.groupId)
-        )
-          removed.groupId = "all";
-        settings.holdings.splice(Math.min(holdingIndex, settings.holdings.length), 0, removed);
-      });
-    render();
-    return;
-  }
-
   const riskGroupRow = button.closest<HTMLElement>(".risk-group-row");
   const riskGroupIndex = Number(riskGroupRow?.dataset.riskGroupIndex);
   if (action === "delete-risk-group" && Number.isInteger(riskGroupIndex)) {
@@ -907,10 +888,6 @@ async function handleClick(event: Event): Promise<void> {
     addStock();
     return;
   }
-  if (action === "add-holding") {
-    addHolding();
-    return;
-  }
   if (action === "add-tab") {
     addTab();
     return;
@@ -921,7 +898,6 @@ async function handleClick(event: Event): Promise<void> {
 function isSettingsPage(value: string | undefined): value is SettingsPage {
   return (
     value === "general" ||
-    value === "portfolio" ||
     value === "quotes" ||
     value === "news-ai" ||
     value === "data" ||
@@ -970,37 +946,6 @@ function addStock(): void {
       (document.getElementById("new-stock-group") as HTMLSelectElement | null)?.value || "all"
   });
   clearMessage();
-  render();
-}
-
-function addHolding(): void {
-  if (!settings) return;
-  const code =
-    (document.getElementById("new-holding-code") as HTMLSelectElement | null)?.value ?? "";
-  const quantity = Number(
-    (document.getElementById("new-holding-quantity") as HTMLInputElement | null)?.value
-  );
-  const costPrice = Number(
-    (document.getElementById("new-holding-cost") as HTMLInputElement | null)?.value
-  );
-  if (
-    !code ||
-    !Number.isFinite(quantity) ||
-    quantity <= 0 ||
-    !Number.isFinite(costPrice) ||
-    costPrice <= 0
-  ) {
-    showMessage("请填写有效的持仓数量和成本价", "error");
-    return;
-  }
-  settings.holdings.push({
-    securityCode: code,
-    quantity: Math.round(quantity),
-    costPrice,
-    groupId: "all",
-    note: "",
-    alertRules: emptyHoldingAlertRules()
-  });
   render();
 }
 
