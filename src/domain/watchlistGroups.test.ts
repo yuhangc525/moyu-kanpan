@@ -20,6 +20,35 @@ import {
 function settings() {
   return toUserSettings(loadAppConfigFromObject({ watchlist: ["000001", "600519"] }, {}));
 }
+it("renames and deletes groups immediately while preserving other memberships and holdings", () => {
+  let current = applyWatchlistAction(settings(), {
+    action: "create-group",
+    groupId: "temp",
+    name: "临时"
+  });
+  current = applyWatchlistAction(current, { action: "groups", code: "000001", groupIds: ["temp"] });
+  current = applyWatchlistAction(current, {
+    action: "groups",
+    code: "600519",
+    groupIds: ["all", "temp"]
+  });
+  const before = structuredClone(current);
+  const renamed = applyWatchlistAction(current, {
+    action: "rename-group",
+    groupId: "temp",
+    name: "观察"
+  });
+  assert.equal(renamed.watchlistGroups.find((g) => g.id === "temp")?.name, "观察");
+  assert.deepEqual(current, before);
+  assert.throws(() => applyWatchlistAction(current, { action: "delete-group", groupId: "all" }));
+  assert.throws(() =>
+    applyWatchlistAction(current, { action: "rename-group", groupId: "$holdings", name: "其他" })
+  );
+  const removed = applyWatchlistAction(renamed, { action: "delete-group", groupId: "temp" });
+  assert.equal(removed.watchlist.length, 2);
+  for (const item of removed.watchlist) assert.deepEqual(membershipGroupIds(item), ["all"]);
+  assert.deepEqual(removed.holdings, before.holdings);
+});
 it("creates a group against current settings without changing stocks, holdings or other settings", () => {
   const current = settings();
   const before = structuredClone(current);

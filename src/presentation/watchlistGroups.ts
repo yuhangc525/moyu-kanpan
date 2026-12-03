@@ -8,5 +8,7 @@ export function renderWatchlistGroups(settings: UserSettings, selectedId: string
       const count = visibleWatchlistCodes(settings, group.id).length;
       return `<button type="button" class="watchlist-group${selectedId === group.id ? " active" : ""}" data-action="watchlist-group" data-group-id="${escapeAttr(group.id)}" aria-pressed="${selectedId === group.id}"><span>${escapeHtml(group.name)}</span><small>${count}</small></button>`;
     })
-    .join("")}</nav>`;
+    .join(
+      ""
+    )}<button type="button" class="watchlist-group" data-action="group-menu-create" aria-label="新增自选分组">＋</button></nav>`;
 }

@@ -202,9 +202,45 @@ app
       throw Error("Failed group was added");
     if ((await run(`document.getElementById('new-watch-group').value`)) !== "失败测试")
       throw Error("Failed input was lost");
+    // Exercise floating-window group menus against the same synthetic persistence handler.
+    failGroupSave = false;
+    snapshot.settings = persisted;
+    await win.loadFile(path.join(root, "dist/index.html"));
+    await click('[data-action="group-menu-create"]');
+    await run(
+      `(() => {const input=document.querySelector('.group-menu-form input');input.value='窗口分组';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.group-menu-form').requestSubmit();})()`
+    );
+    await waitFor(".watchlist-group.active");
+    await new Promise((r) => setTimeout(r, 100));
+    const created = persisted.watchlistGroups.find((g) => g.name === "窗口分组");
+    if (!created) throw Error("Floating group create failed");
+    const groupSelector = `[data-action="watchlist-group"][data-group-id="${created.id}"]`;
+    await run(
+      `document.querySelector(${JSON.stringify(groupSelector)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:20,clientY:150}))`
+    );
+    await click('[data-action="group-menu-rename"]');
+    await run(
+      `(() => {const input=document.querySelector('.group-menu-form input');input.value='已重命名';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.group-menu-form').requestSubmit();})()`
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    if (!persisted.watchlistGroups.some((g) => g.name === "已重命名"))
+      throw Error("Floating group rename failed");
+    await run(
+      `document.querySelector(${JSON.stringify(groupSelector)}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:20,clientY:150}))`
+    );
+    await click('[data-action="group-menu-delete"]');
+    await run(`document.querySelector('.group-menu-form').requestSubmit()`);
+    await new Promise((r) => setTimeout(r, 100));
+    if (persisted.watchlistGroups.some((g) => g.id === created.id))
+      throw Error("Floating group delete failed");
+    await run(
+      `document.querySelector('[data-stock-code="000001"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:20,clientY:150}))`
+    );
+    await click('[data-action="stock-shortcut"][data-target="stock-alert"]');
+    await waitFor(".chart-alert-editor");
     fs.writeFileSync(
       log,
-      "PASS: chart reminders and stable bounds; immediate group creation, no duplicate broadcast, unsaved draft preservation, failure recovery\n"
+      "PASS: chart reminders and stable bounds; immediate group creation, draft preservation, failure recovery; floating group create/rename/delete and stock price-alert shortcut\n"
     );
     win.destroy();
     app.quit();

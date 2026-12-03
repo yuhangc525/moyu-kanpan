@@ -78,6 +78,8 @@ export function visibleWatchlistCodes(
 
 export type WatchlistAction =
   | { action: "create-group"; groupId: string; name: string }
+  | { action: "rename-group"; groupId: string; name: string }
+  | { action: "delete-group"; groupId: string }
   | {
       code: string;
       action: "groups" | "remove-current" | "remove-all";
@@ -88,6 +90,25 @@ export type WatchlistAction =
 export function applyWatchlistAction(settings: UserSettings, value: unknown): UserSettings {
   if (!value || typeof value !== "object") throw new Error("自选操作无效");
   const request = value as Record<string, unknown>;
+  if (request.action === "rename-group" || request.action === "delete-group") {
+    const group = settings.watchlistGroups.find((group) => group.id === request.groupId);
+    if (!group) throw new Error("分组已不存在，请重试");
+    const next = structuredClone(settings);
+    if (request.action === "delete-group") {
+      if (group.id === "all") throw new Error("默认分组不能删除");
+      removeWatchlistGroup(next, group.id);
+    } else {
+      const name = typeof request.name === "string" ? request.name.trim() : "";
+      if (
+        !name ||
+        name.length > 16 ||
+        next.watchlistGroups.some((g) => g.id !== group.id && g.name.trim() === name)
+      )
+        throw new Error("请输入不重复的分组名称（最多16字）");
+      next.watchlistGroups.find((g) => g.id === group.id)!.name = name;
+    }
+    return next;
+  }
   if (request.action === "create-group") {
     const name = typeof request.name === "string" ? request.name.trim() : "";
     if (

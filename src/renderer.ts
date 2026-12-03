@@ -283,15 +283,29 @@ interface StockMenuState {
   message: string;
 }
 let stockMenu: StockMenuState | null = null;
+let groupMenu: {
+  id: string;
+  x: number;
+  y: number;
+  mode: "menu" | "create" | "rename" | "delete";
+  name: string;
+  busy: boolean;
+  message: string;
+} | null = null;
 
 function closeStockMenu(): void {
-  if (stockMenu?.busy) return;
+  if (stockMenu?.busy || groupMenu?.busy) return;
+  groupMenu = null;
   stockMenu = null;
   document.getElementById("stock-context-menu")?.remove();
 }
 
 function renderStockMenu(): void {
   document.getElementById("stock-context-menu")?.remove();
+  if (groupMenu) {
+    renderGroupMenu();
+    return;
+  }
   const menu = stockMenu;
   if (!menu) return;
   const element = document.createElement("section");
@@ -313,6 +327,10 @@ function renderStockMenu(): void {
     <div class="stock-menu-actions"><button data-action="save-stock-groups" ${disabled}>${menu.busy ? "保存中…" : "保存"}</button><button data-action="close-stock-menu" ${disabled}>取消</button></div>`
       : `
     <button data-action="analyze-stock" data-code="${escapeAttr(menu.code)}">AI 分析</button>
+    <button data-action="stock-shortcut" data-target="stock-chart" data-code="${escapeAttr(menu.code)}">查看分时图</button>
+    <button data-action="stock-shortcut" data-target="stock-alert" data-code="${escapeAttr(menu.code)}">价格提醒</button>
+    ${snapshot.settings.holdings.some((h) => h.securityCode === menu.code) ? `<button data-action="stock-shortcut" data-target="t-settings" data-code="${escapeAttr(menu.code)}">做 T 提醒</button><button data-action="stock-shortcut" data-target="edit-holding" data-code="${escapeAttr(menu.code)}">编辑持仓备注</button><button data-action="stock-shortcut" data-target="ledger-more" data-code="${escapeAttr(menu.code)}">成交记录</button>` : ""}
+    <hr>
     <button data-action="edit-stock-groups">调整分组</button>
     <button data-action="remove-stock-current" ${canRemoveCurrent ? "" : "disabled"} title="${canRemoveCurrent ? "只移除当前分组归属" : "请在普通分组中操作；持仓由持仓记录同步"}">从当前分组移除</button>
     <button data-action="remove-stock-all" ${item ? "" : "disabled"}>从全部自选删除</button>
@@ -325,8 +343,55 @@ function renderStockMenu(): void {
   element.style.top = `${Math.max(6, Math.min(menu.y, window.innerHeight - rect.height - 6))}px`;
 }
 
+function renderGroupMenu(): void {
+  const menu = groupMenu;
+  if (!menu) return;
+  const group = snapshot.settings.watchlistGroups.find((g) => g.id === menu.id);
+  const element = document.createElement("section");
+  element.id = "stock-context-menu";
+  element.className = "stock-context-menu";
+  element.setAttribute("aria-label", "自选分组操作");
+  const disabled = menu.busy ? "disabled" : "";
+  element.innerHTML = `<strong>${escapeHtml(group?.name ?? (menu.id === HOLDINGS_WATCHLIST_GROUP_ID ? "持仓" : "全部"))} · 分组</strong>${menu.mode === "menu" ? `<button data-action="group-menu-create">新增分组</button><button data-action="group-menu-rename" ${group ? "" : "disabled"}>重命名</button><button data-action="group-menu-delete" ${group && group.id !== "all" ? "" : "disabled"}>删除分组</button>${!group ? "<p>此分组由系统自动维护。</p>" : ""}` : `<form class="group-menu-form">${menu.mode === "delete" ? "<p>删除分组后保留股票及其他归属；无其他归属的股票移回默认分组。</p>" : `<label>分组名称<input name="name" aria-label="分组名称" maxlength="16" value="${escapeAttr(menu.name)}" required ${disabled}></label>`}<div class="stock-menu-actions"><button type="submit" ${disabled}>${menu.busy ? "保存中…" : menu.mode === "delete" ? "确认删除" : "确认"}</button><button type="button" data-action="close-stock-menu" ${disabled}>取消</button></div></form>`}<div role="status">${escapeHtml(menu.message)}</div>`;
+  rootElement.append(element);
+  const rect = element.getBoundingClientRect();
+  element.style.left = `${Math.max(6, Math.min(menu.x, innerWidth - rect.width - 6))}px`;
+  element.style.top = `${Math.max(6, Math.min(menu.y, innerHeight - rect.height - 6))}px`;
+}
+
+async function saveGroupMenu(): Promise<void> {
+  const menu = groupMenu;
+  if (!menu || menu.busy || !window.floatingStock) return;
+  menu.busy = true;
+  menu.message = "";
+  renderStockMenu();
+  try {
+    const id = menu.mode === "create" ? `watch-${crypto.randomUUID()}` : menu.id;
+    const request: WatchlistAction =
+      menu.mode === "delete"
+        ? { action: "delete-group", groupId: id }
+        : {
+            action: menu.mode === "create" ? "create-group" : "rename-group",
+            groupId: id,
+            name: menu.name
+          };
+    const settings = await window.floatingStock.manageWatchlist(request);
+    if (menu.mode === "create") selectedWatchlistGroup = id;
+    if (menu.mode === "delete" && selectedWatchlistGroup === id) selectedWatchlistGroup = "";
+    menu.busy = false;
+    closeStockMenu();
+    snapshot = { ...snapshot, settings };
+    render(snapshot, true);
+    showToast("分组已保存，立即生效");
+  } catch (error) {
+    menu.busy = false;
+    menu.message = error instanceof Error ? error.message : "保存失败，请重试";
+    renderStockMenu();
+  }
+}
+
 async function manageStock(
-  action: Exclude<WatchlistAction["action"], "create-group">
+  action: Extract<WatchlistAction, { code: string }>["action"]
 ): Promise<void> {
   const menu = stockMenu;
   if (!menu || menu.busy || !window.floatingStock) return;
@@ -739,6 +804,10 @@ let chartAlertDraft: {
 let chartAlertBusy = false;
 let chartAlertMessage = "";
 function render(next: AppSnapshot, force = false): void {
+  if (!force && groupMenu) {
+    snapshot = next;
+    return;
+  }
   if (!force && chartAlertDraft) {
     snapshot = next;
     return;
@@ -2127,7 +2196,8 @@ rootElement.addEventListener("click", (event) => {
   void handleRootClick(event);
 });
 function openStockMenu(row: HTMLElement, x: number, y: number): void {
-  if (stockMenu?.busy || !row.dataset.stockCode) return;
+  if (stockMenu?.busy || groupMenu?.busy || !row.dataset.stockCode) return;
+  closeStockMenu();
   const code = row.dataset.stockCode;
   const item = snapshot.settings.watchlist.find((entry) => entry.securityCode === code);
   stockMenu = {
@@ -2144,6 +2214,24 @@ function openStockMenu(row: HTMLElement, x: number, y: number): void {
   document.querySelector<HTMLButtonElement>("#stock-context-menu button")?.focus();
 }
 rootElement.addEventListener("contextmenu", (event) => {
+  const group = (event.target as Element).closest<HTMLElement>(".watchlist-group[data-group-id]");
+  if (group) {
+    event.preventDefault();
+    if (stockMenu?.busy || groupMenu?.busy) return;
+    closeStockMenu();
+    groupMenu = {
+      id: group.dataset.groupId ?? "",
+      x: event.clientX,
+      y: event.clientY,
+      mode: "menu",
+      name: "",
+      busy: false,
+      message: ""
+    };
+    renderStockMenu();
+    document.querySelector<HTMLButtonElement>("#stock-context-menu button:not(:disabled)")?.focus();
+    return;
+  }
   const row = (event.target as HTMLElement).closest<HTMLElement>(
     ".watchlist-page [data-stock-code], .holding-row[data-stock-code]"
   );
@@ -2164,6 +2252,10 @@ rootElement.addEventListener("change", (event) => {
 });
 rootElement.addEventListener("input", (event) => {
   const input = event.target as HTMLInputElement;
+  if (groupMenu && input.closest(".group-menu-form")) {
+    groupMenu.name = input.value;
+    return;
+  }
   if (research.input(input)) return;
   if (input.id === "stock-query") {
     stockQuery = input.value;
@@ -2239,12 +2331,21 @@ rootElement.addEventListener("keydown", (event) => {
     }
   }
 
-  if (event.key === "Escape" && stockMenu) {
+  if (event.key === "Escape" && (stockMenu || groupMenu)) {
     event.preventDefault();
     closeStockMenu();
     return;
   }
   if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+    const group = (event.target as Element).closest<HTMLElement>(".watchlist-group[data-group-id]");
+    if (group) {
+      event.preventDefault();
+      const rect = group.getBoundingClientRect();
+      group.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: rect.left, clientY: rect.bottom })
+      );
+      return;
+    }
     const row = (event.target as HTMLElement).closest<HTMLElement>(
       ".watchlist-page [data-stock-code], .holding-row[data-stock-code]"
     );
@@ -2269,6 +2370,11 @@ rootElement.addEventListener("keydown", (event) => {
   }
 });
 rootElement.addEventListener("submit", (event) => {
+  if ((event.target as HTMLElement).matches(".group-menu-form")) {
+    event.preventDefault();
+    void saveGroupMenu();
+    return;
+  }
   if ((event.target as HTMLElement).matches(".chart-alert-editor")) {
     event.preventDefault();
     if (!marketDetail || chartAlertBusy) return;
@@ -2468,6 +2574,62 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
     }
     return;
   }
+  if (control.dataset.action?.startsWith("group-menu-")) {
+    if (stockMenu?.busy || groupMenu?.busy) return;
+    const mode =
+      control.dataset.action === "group-menu-create"
+        ? "create"
+        : control.dataset.action === "group-menu-rename"
+          ? "rename"
+          : "delete";
+    if (!groupMenu) {
+      closeStockMenu();
+      const rect = control.getBoundingClientRect();
+      groupMenu = {
+        id: "",
+        x: rect.left,
+        y: rect.bottom,
+        mode: "create",
+        name: "",
+        busy: false,
+        message: ""
+      };
+    }
+    groupMenu.mode = mode;
+    groupMenu.name =
+      mode === "rename"
+        ? (snapshot.settings.watchlistGroups.find((g) => g.id === groupMenu?.id)?.name ?? "")
+        : "";
+    groupMenu.message = "";
+    renderStockMenu();
+    document.querySelector<HTMLInputElement>(".group-menu-form input")?.focus();
+    return;
+  }
+  if (control.dataset.action === "close-stock-menu" && groupMenu) {
+    closeStockMenu();
+    return;
+  }
+  if (control.dataset.action === "stock-shortcut") {
+    const action = control.dataset.target;
+    const security = snapshot.settings.securities.find((s) => s.code === control.dataset.code);
+    closeStockMenu();
+    if (!security) return;
+    if (action === "stock-chart" || action === "stock-alert") {
+      await openMarketDetail({ kind: "stock", code: security.code, market: security.market });
+      if (action === "stock-alert" && marketDetail) {
+        chartAlertDraft = {
+          price:
+            marketDetail.intraday.items.at(-1)?.price ??
+            snapshot.quotes.find((q) => q.code === security.code)?.price ??
+            1,
+          direction: "above"
+        };
+        render(snapshot, true);
+      }
+      return;
+    }
+    control.dataset.action = action;
+  }
   if (await research.click(control, marketDetailRequest)) return;
   if (control.dataset.action === "sort-handle") return;
   if (control.dataset.action === "undo-delete") {
@@ -2507,7 +2669,7 @@ async function handleRootClick(event: MouseEvent): Promise<void> {
     return;
   }
 
-  if (control.closest("#stock-context-menu")) {
+  if (stockMenu && control.closest("#stock-context-menu")) {
     if (stockMenu?.busy) return;
     if (control.dataset.action === "close-stock-menu") closeStockMenu();
     if (control.dataset.action === "edit-stock-groups" && stockMenu) {
