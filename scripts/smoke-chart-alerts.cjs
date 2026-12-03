@@ -110,6 +110,7 @@ app
     };
     await win.loadFile(path.join(root, "dist/index.html"));
     await click('[data-stock-code="000001"]');
+    await run("document.fonts.ready.then(() => true)");
     chartBounds = await bounds();
     await click('[data-action="chart-alert-add"]');
     await run(
@@ -160,9 +161,50 @@ app
       );
       if (!fits) throw Error("Editor overflow at " + width);
     }
+    chartBounds = undefined;
+    const { applyWatchlistAction } = await load("domain/watchlistGroups");
+    let persisted = structuredClone(settings);
+    let failGroupSave = false;
+    ipcMain.handle("settings:get", () => persisted);
+    ipcMain.handle("ai:status", () => snapshot.ai);
+    ipcMain.handle("profile:hasBackup", () => false);
+    ipcMain.handle("ths:request", () => ({ configured: false, portfolios: [] }));
+    ipcMain.handle("watchlist:manage", (_event, request) => {
+      if (failGroupSave) throw Error("模拟写入失败");
+      persisted = applyWatchlistAction(persisted, request);
+      win.webContents.send("settings:update", persisted);
+      return persisted;
+    });
+    await win.loadFile(path.join(root, "dist/settings.html"));
+    await click('[data-action="settings-page"][data-page="quotes"]');
+    const groupCount = persisted.watchlistGroups.length;
+    await run(`document.getElementById('new-watch-group').value='即时分组'`);
+    await click('[data-action="add-watch-group"]');
+    if (persisted.watchlistGroups.length !== groupCount + 1)
+      throw Error("Group was not immediately saved");
+    if ((await run(`document.querySelectorAll('.watch-group-row').length`)) !== groupCount + 1)
+      throw Error("Duplicate group after settings broadcast");
+    await run(`document.querySelector('[data-setting="always-on-top"]').click()`);
+    const draftValue = await run(
+      `document.querySelector('[data-setting="always-on-top"]').checked`
+    );
+    await run(`document.getElementById('new-watch-group').value='保留草稿'`);
+    await click('[data-action="add-watch-group"]');
+    if (persisted.window.alwaysOnTop === draftValue) throw Error("Unrelated draft was saved");
+    if (
+      (await run(`document.querySelector('[data-setting="always-on-top"]').checked`)) !== draftValue
+    )
+      throw Error("Unrelated draft was discarded");
+    failGroupSave = true;
+    await run(`document.getElementById('new-watch-group').value='失败测试'`);
+    await click('[data-action="add-watch-group"]');
+    if (persisted.watchlistGroups.some((group) => group.name === "失败测试"))
+      throw Error("Failed group was added");
+    if ((await run(`document.getElementById('new-watch-group').value`)) !== "失败测试")
+      throw Error("Failed input was lost");
     fs.writeFileSync(
       log,
-      "PASS: add, save, reminder line, edit, pause, enable, delete, chart pick, narrow/wide layout; stable chart bounds and repeated price picking\n"
+      "PASS: chart reminders and stable bounds; immediate group creation, no duplicate broadcast, unsaved draft preservation, failure recovery\n"
     );
     win.destroy();
     app.quit();

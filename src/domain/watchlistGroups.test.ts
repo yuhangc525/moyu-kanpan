@@ -20,6 +20,33 @@ import {
 function settings() {
   return toUserSettings(loadAppConfigFromObject({ watchlist: ["000001", "600519"] }, {}));
 }
+it("creates a group against current settings without changing stocks, holdings or other settings", () => {
+  const current = settings();
+  const before = structuredClone(current);
+  const next = applyWatchlistAction(current, {
+    action: "create-group",
+    groupId: "new-group",
+    name: "  关注  "
+  });
+  assert.deepEqual(next.watchlistGroups.at(-1), { id: "new-group", name: "关注" });
+  assert.deepEqual({ ...next, watchlistGroups: current.watchlistGroups }, before);
+  assert.deepEqual(current, before);
+  for (const request of [
+    { groupId: "other", name: "关注" },
+    { groupId: "new-group", name: "别名" },
+    { groupId: "$holdings", name: "持仓" },
+    { groupId: "blank", name: " " },
+    { groupId: "long", name: "字".repeat(17) }
+  ])
+    assert.throws(() => applyWatchlistAction(next, { action: "create-group", ...request }));
+  const full = {
+    ...current,
+    watchlistGroups: Array.from({ length: 20 }, (_, i) => ({ id: "g" + i, name: "组" + i }))
+  };
+  assert.throws(() =>
+    applyWatchlistAction(full, { action: "create-group", groupId: "more", name: "更多" })
+  );
+});
 
 it("migrates existing stocks and unknown group references to the default group", () => {
   const config = loadAppConfigFromObject(

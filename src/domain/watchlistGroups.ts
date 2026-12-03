@@ -76,16 +76,38 @@ export function visibleWatchlistCodes(
   return groupId ? codes : [...new Set([...codes, ...holdingCodes])];
 }
 
-export interface WatchlistAction {
-  code: string;
-  action: "groups" | "remove-current" | "remove-all";
-  groupIds?: string[];
-  groupId?: string;
-}
+export type WatchlistAction =
+  | { action: "create-group"; groupId: string; name: string }
+  | {
+      code: string;
+      action: "groups" | "remove-current" | "remove-all";
+      groupIds?: string[];
+      groupId?: string;
+    };
 
 export function applyWatchlistAction(settings: UserSettings, value: unknown): UserSettings {
   if (!value || typeof value !== "object") throw new Error("自选操作无效");
   const request = value as Record<string, unknown>;
+  if (request.action === "create-group") {
+    const name = typeof request.name === "string" ? request.name.trim() : "";
+    if (
+      !name ||
+      name.length > 16 ||
+      settings.watchlistGroups.some((group) => group.name.trim() === name)
+    )
+      throw new Error("请输入不重复的分组名称（最多16字）");
+    if (
+      typeof request.groupId !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(request.groupId) ||
+      settings.watchlistGroups.some((group) => group.id === request.groupId)
+    )
+      throw new Error("分组标识无效或已存在");
+    if (settings.watchlistGroups.length >= MAX_WATCHLIST_GROUPS)
+      throw new Error("自选分组最多20个");
+    const next = structuredClone(settings);
+    next.watchlistGroups.push({ id: request.groupId, name });
+    return next;
+  }
   if (
     typeof request.code !== "string" ||
     !settings.securities.some((item) => item.code === request.code)

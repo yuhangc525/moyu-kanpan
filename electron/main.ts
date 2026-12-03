@@ -1722,9 +1722,10 @@ function registerIpc(): void {
       settings: await saveSettings(applyPortfolioAction(settingsForRenderer(config), value))
     };
   });
-  handleTrusted("watchlist:manage", (_event, request: unknown) =>
-    saveSettings(applyWatchlistAction(settingsForRenderer(config), request))
-  );
+  handleTrusted("watchlist:manage", (_event, request: unknown) => {
+    if (settingsSaveInProgress) throw new Error("设置正在保存，请稍后重试");
+    return saveSettings(applyWatchlistAction(settingsForRenderer(config), request));
+  });
   handleTrusted("holdings:update", (_event, value: unknown) => {
     return saveSettings(applyHoldingEdit(settingsForRenderer(config), value));
   });

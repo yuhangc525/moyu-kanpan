@@ -325,7 +325,9 @@ function renderStockMenu(): void {
   element.style.top = `${Math.max(6, Math.min(menu.y, window.innerHeight - rect.height - 6))}px`;
 }
 
-async function manageStock(action: WatchlistAction["action"]): Promise<void> {
+async function manageStock(
+  action: Exclude<WatchlistAction["action"], "create-group">
+): Promise<void> {
   const menu = stockMenu;
   if (!menu || menu.busy || !window.floatingStock) return;
   menu.busy = true;

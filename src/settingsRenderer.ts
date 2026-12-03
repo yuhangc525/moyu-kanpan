@@ -72,6 +72,7 @@ let uiMessage: { text: string; kind: "ok" | "error" } | null = null;
 let recordingBossKey = false;
 let activeSettingsPage: SettingsPage = "general";
 let settingsDirty = false;
+let watchGroupAdding = false;
 let undoDeletion: (() => void) | null = null;
 let undoDeletionTimer: number | undefined;
 function offerDeletionUndo(restore: () => void): void {
@@ -298,7 +299,7 @@ function render(): void {
       </details></section>
 
       <section class="panel ${settingsPageClass("quotes", activeSettingsPage)}">
-        <div class="panel-heading"><div><h2>自选分组</h2><p>每只自选可同时归属多个分组；删除分组时保留其他归属，无其他归属则移回默认分组。修改后点击保存。</p></div><span>${settings.watchlistGroups.length}/20</span></div>
+        <div class="panel-heading"><div><h2>自选分组</h2><p>新增分组立即保存生效；重命名、删除和股票归属修改后点击保存。每只自选可同时归属多个分组。</p></div><span>${settings.watchlistGroups.length}/20</span></div>
         <div class="watchlist">
           ${settings.watchlistGroups
             .map(
@@ -715,7 +716,7 @@ async function handleClick(event: Event): Promise<void> {
     showMessage("已恢复，请保存设置", "ok");
     return;
   }
-  settingsDirty = true;
+  if (action !== "add-watch-group") settingsDirty = true;
 
   if (action === "add-watch-group") {
     const input = document.getElementById("new-watch-group") as HTMLInputElement | null;
@@ -728,9 +729,34 @@ async function handleClick(event: Event): Promise<void> {
       showMessage("自选分组最多20个", "error");
       return;
     }
-    settings.watchlistGroups.push({ id: `watch-${crypto.randomUUID()}`, name });
-    clearMessage();
-    render();
+    if (watchGroupAdding || !window.floatingStock) return;
+    const groupId = `watch-${crypto.randomUUID()}`;
+    watchGroupAdding = true;
+    button.disabled = true;
+    button.textContent = "新增中…";
+    setSaving(true);
+    try {
+      const saved = await window.floatingStock.manageWatchlist({
+        action: "create-group",
+        groupId,
+        name
+      });
+      const group = saved.watchlistGroups.find((group) => group.id === groupId);
+      if (!group) throw new Error("未确认分组保存结果，请重新打开设置核对");
+      // Merge only the newly persisted group; preserve all unrelated unsaved draft fields.
+      if (!settings.watchlistGroups.some((existing) => existing.id === group.id))
+        settings.watchlistGroups.push(group);
+      if (input) input.value = "";
+      render();
+      showMessage("分组已新增并保存，立即生效", "ok");
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : "新增分组失败，请重试", "error");
+    } finally {
+      watchGroupAdding = false;
+      button.disabled = false;
+      button.textContent = "新增分组";
+      setSaving(false);
+    }
     return;
   }
   if (action === "delete-watch-group") {
@@ -1016,7 +1042,7 @@ function addTab(): void {
 }
 
 async function save(): Promise<void> {
-  if (!settings || !window.floatingStock) return;
+  if (!settings || !window.floatingStock || watchGroupAdding) return;
   if (settings.quotes.fields.length === 0) {
     showMessage("至少选择一个行情字段", "error");
     return;
@@ -1199,7 +1225,7 @@ if (!window.floatingStock) {
   const thsStatusTimer = window.setInterval(() => void ths.refreshSyncStatus(), 5000);
   window.addEventListener("beforeunload", () => window.clearInterval(thsStatusTimer));
   window.floatingStock.onSettings((value) => {
-    if (settingsDirty) return;
+    if (settingsDirty || watchGroupAdding) return;
     settings = value;
     render();
   });
